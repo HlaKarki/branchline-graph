@@ -9,7 +9,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p test"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

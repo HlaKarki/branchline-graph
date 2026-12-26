@@ -5,7 +5,7 @@ This product is a port of the VCS log graph code of the IntelliJ Platform.
 That code is licensed under the Apache License, Version 2.0, and its files
 have been translated and changed.
 
-Copyright 2000-2024 JetBrains s.r.o. and contributors
+Copyright 2000-2026 JetBrains s.r.o. and contributors
 Repository: https://github.com/JetBrains/intellij-community
 Commit: e1b5653ac017b94f518479abd5c943349709fc6b
 
