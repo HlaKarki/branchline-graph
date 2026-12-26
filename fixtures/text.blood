@@ -1,1 +1,167 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/parser/{CommitParser,LinearGraphParser,EdgeNodeCharConverter}.java at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace fixtures
+
+pub struct BadLine {
+    pub line: str
+}
+
+/// `parents` holds row numbers, and `-(k + 2)` for the parent named `not_loaded[k]`.
+pub struct CommitFixture {
+    pub ids: Vec<str>
+    pub parent_start: Vec<u32>
+    pub parents: Vec<i32>
+    pub not_loaded: Vec<str>
+}
+
+/// `node_kind` holds the letter of each row: `U` usual, `G` unmatched, `N` not loaded.
+pub struct GraphFixture {
+    pub node_kind: Vec<u8>
+    pub edge_start: Vec<u32>
+    pub edge_node: Vec<i32>
+    pub edge_kind: Vec<u8>
+}
+
+priv struct Record {
+    line: str
+    name: str
+    links: Vec<str>
+}
+
+@derive(Copy)
+priv struct Entry {
+    node: i32
+    kind: u8
+}
+
+pub fn read_in(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("fixtures/data/$folder/${name}_in.txt")?
+}
+
+pub fn read_out(folder: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("fixtures/data/$folder/${name}_out.txt")?
+}
+
+pub fn parse_commits(text: str) -> CommitFixture fails { BadLine } {
+    let records = parse_records(text)?
+    let ids: Vec<str> = []
+    let node_of: Map<str, i32> = Map.new()
+    for record in records {
+        node_of.insert(record.name.clone(), ids.len().to_i32())
+        ids.push(record.name.clone())
+    }
+
+    let parent_start: Vec<u32> = [0]
+    let parents: Vec<i32> = []
+    let not_loaded: Vec<str> = []
+    for record in records {
+        for parent in record.links {
+            if node_of.lookup(parent) is .Some(node) {
+                parents.push(node)
+            } else {
+                let node = -(not_loaded.len().to_i32() + 2)
+                node_of.insert(parent.clone(), node)
+                not_loaded.push(parent.clone())
+                parents.push(node)
+            }
+        }
+        parent_start.push(parents.len().to_u32())
+    }
+    CommitFixture { ids, parent_start, parents, not_loaded }
+}
+
+pub fn parse_graph(text: str) -> GraphFixture fails { BadLine } {
+    let records = parse_records(text)?
+    let node_kind: Vec<u8> = []
+    let row_of_id: Map<i32, i32> = Map.new()
+    let above: Vec<Vec<Entry>> = []
+    let below: Vec<Vec<Entry>> = []
+    for record in records {
+        let (id, letter) = parse_number(record.name, record.line)?
+        if letter != 'U' && letter != 'G' && letter != 'N' {
+            fail BadLine { line: record.line.clone() }
+        }
+        row_of_id.insert(id, node_kind.len().to_i32())
+        node_kind.push(letter)
+        above.push([])
+        below.push([])
+    }
+
+    for i in 0..records.len() {
+        let line = records[i].line.clone()
+        for link in records[i].links {
+            let (id, letter) = parse_number(link, line)?
+            let kind = edge_kind(letter, line)?
+            if kind == 3 {
+                above[i].push(Entry { node: id, kind })
+            } else if kind == 2 || kind == 4 {
+                below[i].push(Entry { node: id, kind })
+            } else {
+                let .Some(other) = row_of_id.lookup(id) else {
+                    fail BadLine { line }
+                }
+                let row = i.to_i32()
+                let up = std.num.min(row, other)
+                let down = std.num.max(row, other)
+                below[up.to_u64()].push(Entry { node: down, kind })
+                above[down.to_u64()].push(Entry { node: up, kind })
+            }
+        }
+    }
+
+    let edge_start: Vec<u32> = [0]
+    let edge_node: Vec<i32> = []
+    let edge_kind: Vec<u8> = []
+    for i in 0..node_kind.len() {
+        for entry in above[i] {
+            edge_node.push(entry.node)
+            edge_kind.push(entry.kind)
+        }
+        for entry in below[i] {
+            edge_node.push(entry.node)
+            edge_kind.push(entry.kind)
+        }
+        edge_start.push(edge_node.len().to_u32())
+    }
+    GraphFixture { node_kind, edge_start, edge_node, edge_kind }
+}
+
+priv fn parse_records(text: str) -> Vec<Record> fails { BadLine } {
+    let records: Vec<Record> = []
+    for line in text.lines() {
+        if line.is_empty() {
+            continue
+        }
+        let at = line.find("|-") catch {
+            NotFound { .. } => fail BadLine { line: line.clone() }
+        }
+        let rest = line[at + 2..].clone()
+        records.push(Record {
+            line: line.clone()
+            name: line[..at].clone()
+            links: [link.clone() for link in rest.split(" ") if !link.is_empty()]
+        })
+    }
+    records
+}
+
+priv fn parse_number(text: str, line: str) -> (i32, u8) fails { BadLine } {
+    let len = text.len()
+    if len < 3 || text.byte(len - 2) != '_' {
+        fail BadLine { line: line.clone() }
+    }
+    let id = std.num.parse_i32(text[..len - 2]) catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail BadLine { line: line.clone() }
+    }
+    (id, text.byte(len - 1))
+}
+
+priv fn edge_kind(letter: u8, line: str) -> u8 fails { BadLine } {
+    match letter {
+        'U' => 0
+        'D' => 1
+        'N' => 2
+        'P' => 3
+        'O' => 4
+        _ => fail BadLine { line: line.clone() }
+    }
+}

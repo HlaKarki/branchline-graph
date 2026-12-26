@@ -1,0 +1,140 @@
+namespace fixtures
+
+const FOLDERS: [str; 4] = ["graphBuilder", "layoutBuilder", "edgesInRow", "elementGenerator"]
+
+const FILE_COUNTS: [u64; 4] = [18, 10, 18, 12]
+
+test "every input file has an expected output file" {
+    provide { std.sys.Host } {
+        for i in 0..FOLDERS.len() {
+            let folder = FOLDERS[i]
+            let inputs: u64 = 0
+            let files: u64 = 0
+            for entry in std.sys.Fs.list("fixtures/data/$folder")? {
+                files += 1
+                if entry.name.ends_with("_in.txt") {
+                    inputs += 1
+                    let name = entry.name.replace("_in.txt", "")
+                    assert !read_in(folder, name)?.is_empty()
+                    assert !read_out(folder, name)?.is_empty()
+                }
+            }
+            assert files == FILE_COUNTS[i]
+            assert inputs * 2 == files
+        }
+    }
+}
+
+test "parse_commits reads one row per line" {
+    provide { std.sys.Host } {
+        let text = read_in("graphBuilder", "simple")?
+        let commits = parse_commits(text)?
+        assert text.lines().len() == 4
+        assert commits.ids == ["a0", "a1", "a2", "a3"]
+        assert commits.parent_start == [0, 1, 2, 3, 3]
+        assert commits.parents == [1, 2, 3]
+        assert commits.not_loaded.is_empty()
+    }
+}
+
+test "parse_commits skips empty lines" {
+    provide { std.sys.Host } {
+        let commits = parse_commits(read_in("graphBuilder", "manyUpNodes")?)?
+        assert commits.ids == ["a0", "a1", "a2", "a3", "a4"]
+        assert commits.parents == [4, 4, 4, 4]
+    }
+}
+
+test "parse_commits keeps parent order and duplicate parents" {
+    provide { std.sys.Host } {
+        let order = parse_commits(read_in("graphBuilder", "parentsOrder")?)?
+        assert order.ids == ["a66", "aa", "ffff", "ff", "a", "f"]
+        assert order.parent_start == [0, 3, 6, 7, 7, 7, 7]
+        assert order.parents == [2, 4, 1, 5, 2, 3, 3]
+
+        let twice = parse_commits(read_in("graphBuilder", "duplicateParents")?)?
+        assert twice.parent_start == [0, 6, 7, 11, 13, 15, 15, 15]
+        assert twice.parents == [1, 1, 1, 3, 1, 1, 6, 3, 4, 4, 3, 4, 4, 5, 6]
+    }
+}
+
+test "parse_commits numbers parents that are not loaded by first sight" {
+    provide { std.sys.Host } {
+        let commits = parse_commits(read_in("graphBuilder", "notFullGraph")?)?
+        assert commits.parents == [1, -2, 3, -2, 3, -3]
+        assert commits.not_loaded == ["a6", "a5"]
+    }
+}
+
+test "parse_graph reads special edges" {
+    provide { std.sys.Host } {
+        let graph = parse_graph(read_in("elementGenerator", "specialElements")?)?
+        assert graph.node_kind == b"GUUGU"
+        assert graph.edge_start == [0, 3, 4, 7, 7, 8]
+        assert graph.edge_node == [10, 11, 4, 0, 0, 3, 12, 0]
+        assert graph.edge_kind == [2, 4, 1, 3, 3, 4, 2, 1]
+    }
+}
+
+test "parse_graph lists an edge on both of its rows" {
+    provide { std.sys.Host } {
+        let graph = parse_graph(read_in("edgesInRow", "manyNodes")?)?
+        assert graph.node_kind == b"UUUUUUUU"
+        assert graph.edge_start == [0, 3, 5, 6, 8, 9, 10, 13, 14]
+        assert graph.edge_node == [1, 6, 3, 0, 6, 3, 0, 2, 5, 4, 0, 1, 7, 6]
+        assert graph.edge_kind == [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0]
+    }
+}
+
+test "parse_graph puts the edges above a row before the edges below it" {
+    let graph = parse_graph("7_U|-\n8_N|-12_N 7_D 5_P 9_U\n9_U|-")?
+    assert graph.node_kind == b"UNU"
+    assert graph.edge_start == [0, 1, 5, 6]
+    assert graph.edge_node == [1, 0, 5, 12, 2, 1]
+    assert graph.edge_kind == [1, 1, 3, 2, 0, 0]
+}
+
+test "every edge file parses to one node per line" {
+    provide { std.sys.Host } {
+        for folder in ["edgesInRow", "elementGenerator"] {
+            for entry in std.sys.Fs.list("fixtures/data/$folder")? {
+                if entry.name.ends_with("_in.txt") {
+                    let text = read_in(folder, entry.name.replace("_in.txt", ""))?
+                    let rows = [line.clone() for line in text.lines() if !line.is_empty()].len()
+                    let graph = parse_graph(text)?
+                    assert graph.node_kind.len() == rows
+                    assert graph.edge_start.len() == rows + 1
+                    assert graph.edge_start[rows].to_u64() == graph.edge_node.len()
+                    assert graph.edge_kind.len() == graph.edge_node.len()
+                }
+            }
+        }
+    }
+}
+
+test "a malformed line fails with its text" {
+    for text in ["a0", "a0|a1"] {
+        assert commit_error(text) == text
+    }
+    for text in ["0_U", "0_X|-", "U|-", "0_U|-1_X", "0_U|-1_U", "0_U|-x_N", "0_U|-_N", "0_U|-2147483648_N"] {
+        assert graph_error("9_U|-\n$text") == text
+    }
+}
+
+priv fn commit_error(text: str) -> str {
+    try {
+        let _ = parse_commits(text)?
+        "parsed"
+    } catch {
+        BadLine { line } => line
+    }
+}
+
+priv fn graph_error(text: str) -> str {
+    try {
+        let _ = parse_graph(text)?
+        "parsed"
+    } catch {
+        BadLine { line } => line
+    }
+}
