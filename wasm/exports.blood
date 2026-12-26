@@ -1,0 +1,11 @@
+namespace wasm
+
+@export("bg_abi")
+pub fn bg_abi() -> u32 {
+    1
+}
+
+@export("bg_fill")
+pub fn bg_fill(mut out: [u32], value: u32) -> i64 {
+    core.fill(mut out, value)
+}

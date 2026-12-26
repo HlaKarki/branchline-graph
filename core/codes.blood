@@ -1,0 +1,21 @@
+namespace core
+
+/// A packed row field that has no value.
+pub const NONE: i32 = -2147483648
+
+/// A record or a ref line is malformed. `st[3]` holds its line number.
+pub const BAD_INPUT: i64 = -1
+
+/// A passed array is too small. `need` holds sizes that fit.
+pub const TOO_SMALL: i64 = -3
+
+/// A row index or a row range is past the end of the graph.
+pub const OUT_OF_RANGE: i64 = -4
+
+/// Writes `value` to every element of `out` and returns 0.
+pub fn fill(mut out: [u32], value: u32) -> i64 {
+    for i in 0..out.len() {
+        out[i] = value
+    }
+    0
+}

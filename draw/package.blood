@@ -1,0 +1,5 @@
+Package {
+    name: "draw"
+    deps: [Dep { name: "core" }]
+    caps: []
+}

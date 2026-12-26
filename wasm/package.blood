@@ -1,0 +1,9 @@
+Package {
+    name: "wasm"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "draw" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["bg_*"] }
+}

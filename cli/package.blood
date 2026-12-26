@@ -1,0 +1,7 @@
+Package {
+    name: "cli"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "draw" }
+    ]
+}
