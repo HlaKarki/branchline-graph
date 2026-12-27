@@ -1,8 +1,29 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/print/{EdgesInRowGenerator,GraphElementComparatorByLayoutIndex}.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/print/{EdgesInRowGenerator.java,GraphElementComparatorByLayoutIndex.java,PrintElementGeneratorImpl.kt,elements/{EdgePrintElementImpl,TerminalEdgePrintElement}.kt} at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace core
+
+/// A packed row is `commit, head, count` and then `count` elements of `ELEMENT_INTS` integers.
+pub const ROW_INTS: u64 = 3
+pub const ELEMENT_INTS: u64 = 8
+
+/// Bits of an element's first integer. An element with none of them is a dot.
+pub const FLAG_LINE: i32 = 1
+pub const FLAG_DOWN: i32 = 2
+pub const FLAG_ARROW: i32 = 4
+pub const FLAG_TERMINAL: i32 = 8
+pub const STYLE_DASHED: i32 = 16
 
 priv const BLOCK_ROWS: u64 = 40
 priv const WALK_ROWS: u64 = 1000
+priv const SAMPLE_ROWS: u64 = 20000
+
+priv const EDGE_ARROW_UP: u8 = 3
+
+// In `scratch` an edge is `up, down, kind`, an item is `a, b, target, kind, place`, and a slot adds two indexes per item.
+priv const EDGE_INTS: u64 = 3
+priv const ITEM_INTS: u64 = 5
+priv const ITEM_PLACE: u64 = 4
+priv const SLOT_PER_ITEM: u64 = 7
+priv const SCRATCH_PER_ITEM: u64 = SLOT_PER_ITEM * 3 + 1
 
 /// Something a row draws. A `Stub` is an edge with one end in the graph, and `row` is that end.
 @derive(Copy)
@@ -12,10 +33,82 @@ pub enum RowElement {
     Stub { row: u32 }
 }
 
+@derive(Copy)
+priv struct EdgeList {
+    n: u64
+    start: [u32]
+    node: [i32]
+    kind: [u8]
+}
+
+@derive(Copy)
+priv struct Limits {
+    long_edge: u64
+    visible_part: u64
+    arrow_edge: u64
+}
+
+// Rows `start..end` are written. Rows `first..=last` add the row above and the row below, whose places the lines need.
+@derive(Copy)
+priv struct Window {
+    start: u64
+    end: u64
+    first: u64
+    last: u64
+}
+
+@derive(Copy)
+priv struct Reach {
+    first: u64
+    last: u64
+}
+
+@derive(Copy)
+priv struct Found {
+    code: i64
+    edges: u64
+    shown: u64
+}
+
+@derive(Copy)
+priv struct Sizes {
+    code: i64
+    words: u64
+    edges: u64
+    items: u64
+}
+
+@derive(Copy)
+priv struct Slot {
+    items: u64
+    order: u64
+    keys: u64
+    aux: u64
+}
+
+@derive(Copy)
+priv struct Line {
+    a: i32
+    b: i32
+    target: i32
+    kind: i32
+    place: i32
+}
+
+@derive(Copy, Eq)
+priv enum Arrow {
+    Absent
+    Down
+    Up
+}
+
 /// Writes the upper row, lower row and kind of each edge that passes `row`, and returns the number of edges.
-/// Like JetBrains, it leaves out an edge that starts and ends more than 1000 rows from the 40 row block around `row`.
-/// Edges that start inside that reach come first, by upper row and then in edge list order. The rest follow by lower row.
+/// B is the first row of the 40 row block around `row`.
+/// An edge is listed when its upper row is at least B - 1000 or its lower row is at most B + 1040.
+/// Edges with such an upper row come first, by upper row and then in edge list order. The rest follow by lower row.
 /// `need[0]` gets the length of `out` that fits. It is 0 when -3 means a short edge array.
+/// -4 means that `row` is past the end or that the rows it reads have a broken edge list.
+/// An error can leave `out` partly filled.
 pub fn edges_in_row(
     n: u64,
     edge_start: [u32],
@@ -37,11 +130,9 @@ pub fn edges_in_row(
         return TOO_SMALL
     }
 
-    let block = row - row % BLOCK_ROWS
-    let first = if block > WALK_ROWS { block - WALK_ROWS } else { 0 }
-    let last = std.num.min(block + BLOCK_ROWS + WALK_ROWS, n - 1)
+    let reach = reach_of(row, n)
     let count: u64 = 0
-    for up in first..row {
+    for up in reach.first..row {
         let code = check_run(n, up, edge_start, edge_node, edge_kind)
         if code < 0 {
             return code
@@ -53,13 +144,13 @@ pub fn edges_in_row(
             }
         }
     }
-    for down in row + 1..last + 1 {
+    for down in row + 1..reach.last + 1 {
         let code = check_run(n, down, edge_start, edge_node, edge_kind)
         if code < 0 {
             return code
         }
         for i in edge_start[down].to_u64()..edge_start[down + 1].to_u64() {
-            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() < first {
+            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() < reach.first {
                 put_edge(edge_node[i], down.to_i32(), edge_kind[i], count, mut out)
                 count += 1
             }
@@ -97,6 +188,592 @@ pub fn compare_elements(a: RowElement, b: RowElement, layout_of_row: [u32]) -> O
             .Node { row: other } | .Stub { row: other } => lane_of(row, layout_of_row).cmp(lane_of(other, layout_of_row))
         }
     }
+}
+
+/// Writes `count` packed rows from row `start` and returns the number of integers written.
+/// The commit is the row number. The head and the colours are `NONE`.
+/// -3 with a size in `need` above what was passed means retry with that size, and any other error is a failure.
+/// `need[0]` is the length of `out` that fits, and `need[1]` the length of `scratch`.
+pub fn gen_rows(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    layout_of_row: [u32],
+    start: u64,
+    count: u64,
+    long_edge: u32,
+    visible_part: u32,
+    arrow_edge: u32,
+    mut scratch: [i32],
+    mut out: [i32],
+    mut need: [u64]
+) -> i64 {
+    if need.len() < 2 {
+        return TOO_SMALL
+    }
+    need[0] = 0
+    need[1] = 0
+    if start > n || count > n - start {
+        return OUT_OF_RANGE
+    }
+    if count == 0 {
+        return 0
+    }
+    if edge_start.len() <= n || layout_of_row.len() < n {
+        return TOO_SMALL
+    }
+
+    let graph = EdgeList { n, start: edge_start, node: edge_node, kind: edge_kind }
+    let limits = new_limits(long_edge, visible_part, arrow_edge)
+    let window = Window {
+        start
+        end: start + count
+        first: if start > 0 { start - 1 } else { 0 }
+        last: std.num.min(start + count, n - 1)
+    }
+    let sizes = measure_rows(graph, limits, window)
+    if sizes.code < 0 {
+        return sizes.code
+    }
+    need[0] = sizes.words
+    need[1] = sizes.edges * EDGE_INTS + sizes.items * SCRATCH_PER_ITEM
+    if out.len() < need[0] || scratch.len() < need[1] {
+        return TOO_SMALL
+    }
+
+    let edge_count: u64 = 0
+    let counts: [u64; 3] = [0, 0, 0]
+    let written: u64 = 0
+    for row in window.first..window.last + 1 {
+        if row == window.first || row % BLOCK_ROWS == 0 {
+            edge_count = collect_edges(graph, limits, window, row, mut scratch).edges
+        }
+        let slot = slot_of(row, sizes)
+        counts[row % 3] = load_row(graph, limits, layout_of_row, row, edge_count, slot, mut scratch)
+        if row > start {
+            written = write_row(graph, limits, sizes, counts, row - 1, written, scratch, mut out)
+        }
+    }
+    if window.end == n {
+        written = write_row(graph, limits, sizes, counts, n - 1, written, scratch, mut out)
+    }
+    written.to_i64()
+}
+
+/// Writes the width of each of the first 20000 rows and returns the number of rows.
+/// -3 with a size in `need` above what was passed means retry with that size, and any other error is a failure.
+/// `need[0]` is the length of `widths` that fits, and `need[1]` the length of `scratch`.
+pub fn sample_widths(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    long_edge: u32,
+    visible_part: u32,
+    arrow_edge: u32,
+    mut widths: [u32],
+    mut scratch: [i32],
+    mut need: [u64]
+) -> i64 {
+    if need.len() < 2 {
+        return TOO_SMALL
+    }
+    need[0] = 0
+    need[1] = 0
+    if edge_start.len() <= n {
+        return TOO_SMALL
+    }
+    if n == 0 {
+        return 0
+    }
+    let rows = std.num.min(n, SAMPLE_ROWS)
+    for row in 0..rows {
+        let code = check_run(n, row, edge_start, edge_node, edge_kind)
+        if code < 0 {
+            return code
+        }
+    }
+    let limits = new_limits(long_edge, visible_part, arrow_edge)
+    let up_arrows = rows + 1
+    let down_arrows = up_arrows + rows
+    let seen_from = down_arrows + rows
+    need[0] = rows
+    need[1] = seen_from + n
+    if widths.len() < need[0] || scratch.len() < need[1] {
+        return TOO_SMALL
+    }
+
+    std.slice.fill(mut scratch[..need[1]], 0)
+    for row in 0..rows {
+        for i in edge_start[row].to_u64()..edge_start[row + 1].to_u64() {
+            if edge_kind[i] == EDGE_ARROW_UP {
+                scratch[up_arrows + row] += 1
+                continue
+            }
+            if !joins_rows(edge_kind[i]) {
+                scratch[down_arrows + row] += 1
+                continue
+            }
+            let down = edge_node[i].to_u64()
+            // JetBrains keeps the open edges in a set without their kind, so count a pair of rows once.
+            if down > row && scratch[seen_from + down] != row.to_i32() + 1 {
+                scratch[seen_from + down] = row.to_i32() + 1
+                add_edge(row, down, rows, limits, up_arrows, down_arrows, mut scratch)
+            }
+        }
+    }
+
+    let above: i32 = 0
+    let below: i32 = 0
+    for row in 0..rows {
+        below += scratch[row]
+        let width = std.num.max(above + scratch[up_arrows + row], below + scratch[down_arrows + row])
+        widths[row] = width.to_u32()
+        above = below
+    }
+    rows.to_i64()
+}
+
+priv fn new_limits(long_edge: u32, visible_part: u32, arrow_edge: u32) -> Limits {
+    Limits {
+        long_edge: long_edge.to_u64()
+        visible_part: visible_part.to_u64()
+        arrow_edge: arrow_edge.to_u64()
+    }
+}
+
+priv fn add_edge(
+    up: u64,
+    down: u64,
+    rows: u64,
+    limits: Limits,
+    up_arrows: u64,
+    down_arrows: u64,
+    mut scratch: [i32]
+) {
+    let top_end = std.num.min(up + limits.visible_part, down - 1)
+    let bottom = std.num.max(up, down - std.num.min(limits.visible_part, down))
+    if down - up < limits.long_edge || bottom <= top_end {
+        add_span(up, down, rows, mut scratch)
+        return
+    }
+    add_span(up, top_end + 1, rows, mut scratch)
+    add_span(bottom, down, rows, mut scratch)
+    // The rows of both arrows show the edge itself unless the visible part is 0.
+    if limits.visible_part == 0 && down - up >= limits.arrow_edge {
+        if up + 1 < rows {
+            scratch[down_arrows + up + 1] += 1
+        }
+        if down - 1 > up + 1 && down - 1 < rows {
+            scratch[up_arrows + down - 1] += 1
+        }
+    }
+}
+
+priv fn add_span(from: u64, to: u64, rows: u64, mut changes: [i32]) {
+    if from < rows {
+        changes[from] += 1
+        changes[std.num.min(to, rows)] -= 1
+    }
+}
+
+priv fn reach_of(row: u64, n: u64) -> Reach {
+    let block = row - row % BLOCK_ROWS
+    Reach {
+        first: if block > WALK_ROWS { block - WALK_ROWS } else { 0 }
+        last: std.num.min(block + BLOCK_ROWS + WALK_ROWS, n - 1)
+    }
+}
+
+priv fn measure_rows(graph: EdgeList, limits: Limits, window: Window) -> Sizes {
+    let sizes = Sizes { code: 0, words: 0, edges: 0, items: 0 }
+    let unused: [i32; 1] = [0]
+    let row = window.first
+    while row <= window.last {
+        let found = collect_edges(graph, limits, window, row, mut unused[..0])
+        if found.code < 0 {
+            return Sizes { code: found.code, words: 0, edges: 0, items: 0 }
+        }
+        sizes.edges = std.num.max(sizes.edges, found.edges)
+        sizes.words += found.shown * 2 * ELEMENT_INTS
+        let stop = block_end(row, window)
+        while row <= stop {
+            let stubs = count_stubs(graph, row)
+            sizes.items = std.num.max(sizes.items, 1 + stubs)
+            if row >= window.start && row < window.end {
+                let own = graph.start[row + 1].to_u64() - graph.start[row].to_u64()
+                sizes.words += ROW_INTS + (1 + own + stubs * 2) * ELEMENT_INTS
+            }
+            row += 1
+        }
+    }
+    sizes.items += sizes.edges
+    sizes
+}
+
+priv fn block_end(row: u64, window: Window) -> u64 {
+    std.num.min(row - row % BLOCK_ROWS + BLOCK_ROWS - 1, window.last)
+}
+
+priv fn count_stubs(graph: EdgeList, row: u64) -> u64 {
+    let stubs: u64 = 0
+    if row > 0 {
+        for i in graph.start[row - 1].to_u64()..graph.start[row].to_u64() {
+            if leads_down(graph.kind[i]) {
+                stubs += 1
+            }
+        }
+    }
+    if row + 1 < graph.n {
+        for i in graph.start[row + 1].to_u64()..graph.start[row + 2].to_u64() {
+            if graph.kind[i] == EDGE_ARROW_UP {
+                stubs += 1
+            }
+        }
+    }
+    stubs
+}
+
+priv fn leads_down(kind: u8) -> bool {
+    kind == EDGE_NOT_LOADED || kind == EDGE_ARROW_DOWN
+}
+
+// Collects the edges that a row of the block shows, in the order of `edges_in_row`, from `from` to the end of the block.
+priv fn collect_edges(graph: EdgeList, limits: Limits, window: Window, from: u64, mut edges: [i32]) -> Found {
+    let to = block_end(from, window)
+    let reach = reach_of(from, graph.n)
+    let found = Found { code: 0, edges: 0, shown: 0 }
+    for up in reach.first..to + 1 {
+        found.code = check_run(graph.n, up, graph.start, graph.node, graph.kind)
+        if found.code < 0 {
+            return found
+        }
+        for i in graph.start[up].to_u64()..graph.start[up + 1].to_u64() {
+            if joins_rows(graph.kind[i]) && graph.node[i].to_u64() > up {
+                collect_edge(limits, window, from, to, up, graph.node[i].to_u64(), graph.kind[i], mut found, mut edges)
+            }
+        }
+    }
+    for down in from + 1..reach.last + 1 {
+        found.code = check_run(graph.n, down, graph.start, graph.node, graph.kind)
+        if found.code < 0 {
+            return found
+        }
+        for i in graph.start[down].to_u64()..graph.start[down + 1].to_u64() {
+            if joins_rows(graph.kind[i]) && graph.node[i].to_u64() < reach.first {
+                collect_edge(limits, window, from, to, graph.node[i].to_u64(), down, graph.kind[i], mut found, mut edges)
+            }
+        }
+    }
+    found
+}
+
+priv fn collect_edge(
+    limits: Limits,
+    window: Window,
+    from: u64,
+    to: u64,
+    up: u64,
+    down: u64,
+    kind: u8,
+    mut found: Found,
+    mut edges: [i32]
+) {
+    if count_shown(up, down, limits, from, to) == 0 {
+        return
+    }
+    put_edge(up.to_i32(), down.to_i32(), kind, found.edges, mut edges)
+    found.edges += 1
+    found.shown += count_shown(up, down, limits, std.num.max(from, window.start), std.num.min(to, window.end - 1))
+}
+
+priv fn count_shown(up: u64, down: u64, limits: Limits, from: u64, to: u64) -> u64 {
+    let first = std.num.max(up + 1, from)
+    let last = std.num.min(down - 1, to)
+    if first > last {
+        return 0
+    }
+    if down - up < limits.long_edge {
+        return last - first + 1
+    }
+    let top_end = std.num.min(last, up + limits.visible_part)
+    let bottom = std.num.max(std.num.max(first, top_end + 1), down - std.num.min(limits.visible_part, down))
+    (if first <= top_end { top_end - first + 1 } else { 0 }) + (if bottom <= last { last - bottom + 1 } else { 0 })
+}
+
+priv fn is_shown(up: u64, down: u64, row: u64, limits: Limits) -> bool {
+    down - up < limits.long_edge || std.num.min(row - up, down - row) <= limits.visible_part
+}
+
+priv fn arrow_of(a: i32, b: i32, row: u64, limits: Limits) -> Arrow {
+    if a == NONE {
+        return if b.to_u64() == row + 1 { .Up } else { .Absent }
+    }
+    let above = row - a.to_u64()
+    if b == NONE {
+        return if above == 1 { .Down } else { .Absent }
+    }
+    let below = b.to_u64() - row
+    if above + below >= limits.long_edge {
+        if above == limits.visible_part {
+            return .Down
+        }
+        if below == limits.visible_part {
+            return .Up
+        }
+    }
+    if above + below >= limits.arrow_edge {
+        if above == 1 {
+            return .Down
+        }
+        if below == 1 {
+            return .Up
+        }
+    }
+    .Absent
+}
+
+// Three slots hold the elements of the row above, the row and the row below, and take turns.
+priv fn slot_of(row: u64, sizes: Sizes) -> Slot {
+    let items = sizes.edges * EDGE_INTS + row % 3 * sizes.items * SLOT_PER_ITEM
+    let order = items + sizes.items * ITEM_INTS
+    Slot {
+        items
+        order
+        keys: order + sizes.items
+        aux: sizes.edges * EDGE_INTS + sizes.items * SLOT_PER_ITEM * 3
+    }
+}
+
+priv fn load_row(
+    graph: EdgeList,
+    limits: Limits,
+    layout_of_row: [u32],
+    row: u64,
+    edge_count: u64,
+    slot: Slot,
+    mut scratch: [i32]
+) -> u64 {
+    let here = row.to_i32()
+    put_item(slot.items, here, NONE, NONE, NONE, mut scratch)
+    let count: u64 = 1
+    for i in 0..edge_count {
+        let up = scratch[i * EDGE_INTS]
+        let down = scratch[i * EDGE_INTS + 1]
+        if up < here && here < down && is_shown(up.to_u64(), down.to_u64(), row, limits) {
+            put_item(slot.items + count * ITEM_INTS, up, down, NONE, scratch[i * EDGE_INTS + 2], mut scratch)
+            count += 1
+        }
+    }
+    if row > 0 {
+        for i in graph.start[row - 1].to_u64()..graph.start[row].to_u64() {
+            if leads_down(graph.kind[i]) {
+                let at = slot.items + count * ITEM_INTS
+                put_item(at, here - 1, NONE, graph.node[i], graph.kind[i].to_i32(), mut scratch)
+                count += 1
+            }
+        }
+    }
+    if row + 1 < graph.n {
+        for i in graph.start[row + 1].to_u64()..graph.start[row + 2].to_u64() {
+            if graph.kind[i] == EDGE_ARROW_UP {
+                let at = slot.items + count * ITEM_INTS
+                put_item(at, NONE, here + 1, graph.node[i], graph.kind[i].to_i32(), mut scratch)
+                count += 1
+            }
+        }
+    }
+
+    for i in 0..count {
+        scratch[slot.order + i] = i.to_i32()
+        scratch[slot.keys + i] = i.to_i32()
+    }
+    sort_by_lane(layout_of_row, slot.items, slot.order, slot.aux, count, mut scratch)
+    for place in 0..count {
+        scratch[item_at(scratch, slot.items, slot.order + place) + ITEM_PLACE] = place.to_i32()
+    }
+    sort_indexes(slot.keys, slot.aux, count, mut scratch, { s, left, right =>
+        let x = item_at(s, slot.items, left)
+        let y = item_at(s, slot.items, right)
+        compare_ends(s, x, s[y], s[y + 1], s[y + 2], s[y + 3]).then(s[x + ITEM_PLACE].cmp(s[y + ITEM_PLACE])) is .Greater
+    })
+    count
+}
+
+priv fn put_item(at: u64, a: i32, b: i32, target: i32, kind: i32, mut s: [i32]) {
+    s[at] = a
+    s[at + 1] = b
+    s[at + 2] = target
+    s[at + 3] = kind
+}
+
+priv fn item_at(s: [i32], items: u64, index_at: u64) -> u64 {
+    items + s[index_at].to_u64() * ITEM_INTS
+}
+
+priv fn element_at(s: [i32], at: u64) -> RowElement {
+    let a = s[at]
+    let b = s[at + 1]
+    let kind = s[at + 3]
+    if kind == NONE {
+        .Node { row: a.to_u32() }
+    } else if a == NONE {
+        .Stub { row: b.to_u32() }
+    } else if b == NONE {
+        .Stub { row: a.to_u32() }
+    } else {
+        .Edge { up: a.to_u32(), down: b.to_u32(), kind: kind.to_u8() }
+    }
+}
+
+priv fn sort_by_lane(layout_of_row: [u32], items: u64, order: u64, aux: u64, count: u64, mut s: [i32]) {
+    sort_indexes(order, aux, count, mut s, { s, left, right =>
+        let x = element_at(s, item_at(s, items, left))
+        let y = element_at(s, item_at(s, items, right))
+        compare_elements(x, y, layout_of_row) is .Greater
+    })
+}
+
+// A merge sort ends after a fixed number of steps even when the order has a cycle.
+priv fn sort_indexes(at: u64, aux: u64, count: u64, mut s: [i32], is_after: |[i32], u64, u64| -> bool) {
+    let width: u64 = 1
+    while width < count {
+        let from: u64 = 0
+        while from + width < count {
+            let middle = from + width
+            let end = std.num.min(middle + width, count)
+            let left = from
+            let right = middle
+            for i in from..end {
+                if right == end || (left < middle && !is_after(s, at + left, at + right)) {
+                    s[aux + i] = s[at + left]
+                    left += 1
+                } else {
+                    s[aux + i] = s[at + right]
+                    right += 1
+                }
+            }
+            std.slice.copy_within(mut s, at + from, aux + from, end - from)
+            from = end
+        }
+        width *= 2
+    }
+}
+
+priv fn compare_ends(s: [i32], at: u64, a: i32, b: i32, target: i32, kind: i32) -> Ordering {
+    s[at].cmp(a).then(s[at + 1].cmp(b)).then(s[at + 3].cmp(kind)).then(s[at + 2].cmp(target))
+}
+
+priv fn write_row(
+    graph: EdgeList,
+    limits: Limits,
+    sizes: Sizes,
+    counts: [u64],
+    row: u64,
+    start: u64,
+    scratch: [i32],
+    mut out: [i32]
+) -> u64 {
+    let slot = slot_of(row, sizes)
+    let here = row.to_i32()
+    let at = start + ROW_INTS
+    for place in 0..counts[row % 3] {
+        let item = item_at(scratch, slot.items, slot.order + place)
+        let kind = scratch[item + 3]
+        if kind != NONE {
+            let line = Line { a: scratch[item], b: scratch[item + 1], target: scratch[item + 2], kind, place: place.to_i32() }
+            at = write_line(graph.n, limits, sizes, counts, row, line, true, at, scratch, mut out)
+            continue
+        }
+        for i in graph.start[row].to_u64()..graph.start[row + 1].to_u64() {
+            let line = own_line(here, graph.node[i], graph.kind[i], place.to_i32())
+            at = write_line(graph.n, limits, sizes, counts, row, line, false, at, scratch, mut out)
+        }
+    }
+    let dot = Line { a: here, b: NONE, target: NONE, kind: NONE, place: scratch[slot.items + ITEM_PLACE] }
+    at = put_element(0, NONE, dot, at, mut out)
+    out[start] = here
+    out[start + 1] = NONE
+    out[start + 2] = ((at - start - ROW_INTS) / ELEMENT_INTS).to_i32()
+    at
+}
+
+priv fn own_line(row: i32, node: i32, kind: u8, place: i32) -> Line {
+    if joins_rows(kind) {
+        Line { a: std.num.min(row, node), b: std.num.max(row, node), target: NONE, kind: kind.to_i32(), place }
+    } else if kind == EDGE_ARROW_UP {
+        Line { a: NONE, b: row, target: node, kind: kind.to_i32(), place }
+    } else {
+        Line { a: row, b: NONE, target: node, kind: kind.to_i32(), place }
+    }
+}
+
+priv fn write_line(
+    n: u64,
+    limits: Limits,
+    sizes: Sizes,
+    counts: [u64],
+    row: u64,
+    line: Line,
+    can_end_here: bool,
+    start: u64,
+    scratch: [i32],
+    mut out: [i32]
+) -> u64 {
+    let at = start
+    let style = if line.kind == EDGE_USUAL.to_i32() || line.kind == EDGE_NOT_LOADED.to_i32() { 0 } else { STYLE_DASHED }
+    let arrow = arrow_of(line.a, line.b, row, limits)
+    let down = if row + 1 < n { place_in(line, line.b, row + 1, sizes, counts, scratch) } else { NONE }
+    let up = if row > 0 { place_in(line, line.a, row - 1, sizes, counts, scratch) } else { NONE }
+    if down != NONE {
+        let flags = FLAG_LINE + FLAG_DOWN + style + (if arrow == .Down { FLAG_ARROW } else { 0 })
+        at = put_element(flags, down, line, at, mut out)
+    } else if can_end_here && arrow == .Down {
+        at = put_element(FLAG_LINE + FLAG_DOWN + FLAG_ARROW + FLAG_TERMINAL + style, line.place, line, at, mut out)
+    }
+    if up != NONE {
+        let flags = FLAG_LINE + style + (if arrow == .Up { FLAG_ARROW } else { 0 })
+        at = put_element(flags, up, line, at, mut out)
+    } else if can_end_here && arrow == .Up {
+        at = put_element(FLAG_LINE + FLAG_ARROW + FLAG_TERMINAL + style, line.place, line, at, mut out)
+    }
+    at
+}
+
+// The place of the line in the next row, or of the dot there when the line ends at it.
+priv fn place_in(line: Line, end: i32, row: u64, sizes: Sizes, counts: [u64], scratch: [i32]) -> i32 {
+    let slot = slot_of(row, sizes)
+    let low: u64 = 0
+    let high = counts[row % 3]
+    while low < high {
+        let middle = low + (high - low) / 2
+        let item = item_at(scratch, slot.items, slot.keys + middle)
+        if compare_ends(scratch, item, line.a, line.b, line.target, line.kind) is .Greater {
+            high = middle
+        } else {
+            low = middle + 1
+        }
+    }
+    if low > 0 {
+        let item = item_at(scratch, slot.items, slot.keys + low - 1)
+        if compare_ends(scratch, item, line.a, line.b, line.target, line.kind) is .Equal {
+            return scratch[item + ITEM_PLACE]
+        }
+    }
+    if end == row.to_i32() { scratch[slot.items + ITEM_PLACE] } else { NONE }
+}
+
+priv fn put_element(flags: i32, other: i32, line: Line, at: u64, mut out: [i32]) -> u64 {
+    out[at] = flags
+    out[at + 1] = line.place
+    out[at + 2] = other
+    out[at + 3] = NONE
+    out[at + 4] = line.a
+    out[at + 5] = line.b
+    out[at + 6] = line.target
+    out[at + 7] = line.kind
+    at + ELEMENT_INTS
 }
 
 priv fn compare_edges(up: u32, down: u32, other_up: u32, other_down: u32, layout_of_row: [u32]) -> Ordering {

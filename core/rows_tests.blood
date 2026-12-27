@@ -233,3 +233,464 @@ test "compare_elements reads lane number 0 for a row past the end of the lane ar
     assert order(edge(0, 3), edge(0, 4), []) == 1
     assert order(node(0), stub(std.u32.MAX), [1]) == 1
 }
+
+@budget(max_heap_allocs: 0)
+priv fn gen_rows_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    layout_of_row: [u32],
+    start: u64,
+    count: u64,
+    mut scratch: [i32],
+    mut out: [i32],
+    mut need: [u64]
+) -> i64 {
+    gen_rows(n, edge_start, edge_node, edge_kind, layout_of_row, start, count, 7, 1, 7, mut scratch, mut out, mut need)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sample_widths_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    mut widths: [u32],
+    mut scratch: [i32],
+    mut need: [u64]
+) -> i64 {
+    sample_widths(n, edge_start, edge_node, edge_kind, 7, 1, 7, mut widths, mut scratch, mut need)
+}
+
+// Row 0 has the parents 1 and 2, and row 1 has the parent 2.
+const FORK_START: [u32; 4] = [0, 2, 4, 6]
+const FORK_NODE: [i32; 6] = [1, 2, 0, 2, 0, 1]
+const FORK_KIND: [u8; 6] = [0; 6]
+const FORK_LANES: [u32; 3] = [1, 1, 1]
+
+const FORK_ROW_0: [i32; 27] = [
+    0, NONE, 3,
+    3, 0, 1, NONE, 0, 1, NONE, 0,
+    3, 0, 0, NONE, 0, 2, NONE, 0,
+    0, 0, NONE, NONE, 0, NONE, NONE, NONE
+]
+const FORK_ROW_1: [i32; 43] = [
+    1, NONE, 5,
+    3, 0, 0, NONE, 0, 2, NONE, 0,
+    1, 0, 0, NONE, 0, 2, NONE, 0,
+    1, 1, 0, NONE, 0, 1, NONE, 0,
+    3, 1, 0, NONE, 1, 2, NONE, 0,
+    0, 1, NONE, NONE, 1, NONE, NONE, NONE
+]
+const FORK_ROW_2: [i32; 27] = [
+    2, NONE, 3,
+    1, 0, 0, NONE, 0, 2, NONE, 0,
+    1, 0, 1, NONE, 1, 2, NONE, 0,
+    0, 0, NONE, NONE, 2, NONE, NONE, NONE
+]
+
+priv struct Packed {
+    out: [i32; 400]
+    scratch: [i32; 400]
+    need: [u64; 2]
+}
+
+priv fn new_packed() -> Packed {
+    Packed { out: [99; 400], scratch: [-99; 400], need: [99, 99] }
+}
+
+priv fn fork(start: u64, count: u64, mut packed: Packed) -> i64 {
+    gen_rows_checked(
+        3,
+        FORK_START,
+        FORK_NODE,
+        FORK_KIND,
+        FORK_LANES,
+        start,
+        count,
+        mut packed.scratch,
+        mut packed.out,
+        mut packed.need
+    )
+}
+
+test "gen_rows writes the lines of each row and then its dot" {
+    let packed = new_packed()
+    assert fork(0, 3, mut packed) == 97
+    assert packed.out[..27] == FORK_ROW_0
+    assert packed.out[27..70] == FORK_ROW_1
+    assert packed.out[70..97] == FORK_ROW_2
+    assert packed.out[97] == 99
+    assert fork(1, 1, mut packed) == 43
+    assert packed.out[..43] == FORK_ROW_1
+    assert fork(2, 1, mut packed) == 27
+    assert packed.out[..27] == FORK_ROW_2
+}
+
+test "gen_rows gives sizes that fit" {
+    let packed = new_packed()
+    for start in 0..3 {
+        for count in 1..4 - start {
+            let written = fork(start, count, mut packed)
+            let expected = packed.out
+            assert written > 0
+            assert gen_rows_checked(
+                3, FORK_START, FORK_NODE, FORK_KIND, FORK_LANES, start, count, mut packed.scratch[..0], mut packed.out[..0], mut packed.need
+            ) == TOO_SMALL
+            let out_size = packed.need[0]
+            let scratch_size = packed.need[1]
+            assert written.to_u64() <= out_size
+            assert gen_rows_checked(
+                3, FORK_START, FORK_NODE, FORK_KIND, FORK_LANES, start, count, mut packed.scratch[..scratch_size - 1], mut packed.out[..out_size], mut packed.need
+            ) == TOO_SMALL
+            assert packed.need == [out_size, scratch_size]
+            assert gen_rows_checked(
+                3, FORK_START, FORK_NODE, FORK_KIND, FORK_LANES, start, count, mut packed.scratch[..scratch_size], mut packed.out[..out_size - 1], mut packed.need
+            ) == TOO_SMALL
+            assert packed.need == [out_size, scratch_size]
+            assert gen_rows_checked(
+                3, FORK_START, FORK_NODE, FORK_KIND, FORK_LANES, start, count, mut packed.scratch[..scratch_size], mut packed.out[..out_size], mut packed.need
+            ) == written
+            assert packed.out == expected
+        }
+    }
+}
+
+test "gen_rows accepts an empty window and refuses one past the end" {
+    let packed = new_packed()
+    assert fork(0, 0, mut packed) == 0
+    assert fork(3, 0, mut packed) == 0
+    assert fork(3, 1, mut packed) == OUT_OF_RANGE
+    assert fork(1, 3, mut packed) == OUT_OF_RANGE
+    assert fork(4, 0, mut packed) == OUT_OF_RANGE
+    assert fork(1, std.u64.MAX, mut packed) == OUT_OF_RANGE
+    assert fork(std.u64.MAX, 1, mut packed) == OUT_OF_RANGE
+    assert packed.need == [0, 0]
+    assert gen_rows_checked(0, [0], [], [], [], 0, 0, mut packed.scratch, mut packed.out, mut packed.need) == 0
+    assert packed.out == [99; 400]
+}
+
+test "gen_rows asks for no room when an input array is short" {
+    let packed = new_packed()
+    assert gen_rows_checked(
+        3, FORK_START[..3], FORK_NODE, FORK_KIND, FORK_LANES, 0, 3, mut packed.scratch, mut packed.out, mut packed.need
+    ) == TOO_SMALL
+    assert packed.need == [0, 0]
+    assert gen_rows_checked(
+        3, FORK_START, FORK_NODE[..5], FORK_KIND, FORK_LANES, 0, 3, mut packed.scratch, mut packed.out, mut packed.need
+    ) == TOO_SMALL
+    assert packed.need == [0, 0]
+    assert gen_rows_checked(
+        3, FORK_START, FORK_NODE, FORK_KIND, FORK_LANES[..2], 0, 3, mut packed.scratch, mut packed.out, mut packed.need
+    ) == TOO_SMALL
+    assert packed.need == [0, 0]
+    assert gen_rows_checked(
+        3, FORK_START, FORK_NODE, FORK_KIND, FORK_LANES, 0, 3, mut packed.scratch, mut packed.out, mut packed.need[..1]
+    ) == TOO_SMALL
+    assert packed.out == [99; 400]
+}
+
+test "gen_rows and sample_widths return a code for any array contents" {
+    let done: u64 = 0
+    let refused: u64 = 0
+    let packed = new_packed()
+    let widths: [u32; 2] = [99; 2]
+    for pick in 0..5 * 5 * 5 * 7 * 7 * 7 * 7 {
+        let start: [u32; 3] = [LANE_STARTS[pick % 5], LANE_STARTS[pick / 5 % 5], LANE_STARTS[pick / 25 % 5]]
+        let node: [i32; 2] = [LANE_NODES[pick / 125 % 7], LANE_NODES[pick / 875 % 7]]
+        let kind: [u8; 2] = [LANE_KINDS[pick / 6125 % 7], LANE_KINDS[pick / 42875]]
+        let written = gen_rows(
+            2, start, node, kind, [std.u32.MAX, 0], 0, 2, 0, 0, 0, mut packed.scratch, mut packed.out, mut packed.need
+        )
+        let sampled = sample_widths(2, start, node, kind, 0, 0, 0, mut widths, mut packed.scratch, mut packed.need)
+        if written < 0 {
+            assert written == OUT_OF_RANGE || written == TOO_SMALL
+            assert sampled == written
+            refused += 1
+        } else {
+            assert written >= 22
+            assert sampled == 2
+            done += 1
+        }
+    }
+    assert done > 0
+    assert refused > 0
+}
+
+test "sample_widths counts the lines and the arrows of each row" {
+    let widths: [u32; 6] = [99; 6]
+    let scratch: [i32; 30] = [-99; 30]
+    let need: [u64; 2] = [99, 99]
+    assert sample_widths_checked(3, FORK_START, FORK_NODE, FORK_KIND, mut widths, mut scratch, mut need) == 3
+    assert widths == [2, 2, 2, 99, 99, 99]
+    assert sample_widths_checked(5, START, NODE, KIND, mut widths, mut scratch, mut need) == 5
+    assert widths == [4, 5, 4, 4, 2, 99]
+}
+
+test "sample_widths counts two edges with the same ends once, as JetBrains does" {
+    let widths: [u32; 3] = [99; 3]
+    let scratch: [i32; 30] = [-99; 30]
+    let need: [u64; 2] = [99, 99]
+    assert sample_widths_checked(3, [0, 2, 2, 4], [2, 2, 0, 0], [0, 1, 0, 1], mut widths, mut scratch, mut need) == 3
+    assert widths == [1, 1, 1]
+}
+
+test "sample_widths gives sizes that fit" {
+    let widths: [u32; 5] = [99; 5]
+    let scratch: [i32; 60] = [-99; 60]
+    let need: [u64; 2] = [99, 99]
+    assert sample_widths_checked(5, START, NODE, KIND, mut widths[..0], mut scratch[..0], mut need) == TOO_SMALL
+    assert need[0] == 5
+    let size = need[1]
+    assert sample_widths_checked(5, START, NODE, KIND, mut widths[..4], mut scratch[..size], mut need) == TOO_SMALL
+    assert sample_widths_checked(5, START, NODE, KIND, mut widths, mut scratch[..size - 1], mut need) == TOO_SMALL
+    assert need == [5, size]
+    assert widths == [99; 5]
+    assert sample_widths_checked(5, START, NODE, KIND, mut widths, mut scratch[..size], mut need) == 5
+    assert widths == [4, 5, 4, 4, 2]
+    assert sample_widths_checked(5, START[..5], NODE, KIND, mut widths, mut scratch, mut need) == TOO_SMALL
+    assert need == [0, 0]
+    assert sample_widths_checked(5, START, NODE[..10], KIND, mut widths, mut scratch, mut need) == TOO_SMALL
+    assert need == [0, 0]
+    assert sample_widths_checked(5, START, NODE, KIND, mut widths, mut scratch, mut need[..1]) == TOO_SMALL
+    assert sample_widths_checked(0, [0], [], [], mut widths[..0], mut scratch[..0], mut need) == 0
+}
+
+test "sample_widths stops after 20000 rows" {
+    let start: [u32; 20002] = [0; 20002]
+    let node: [i32; 40000] = [0; 40000]
+    let kind: [u8; 40000] = [0; 40000]
+    let at: u64 = 0
+    for row in 0..20001 {
+        if row > 0 {
+            node[at] = row.to_i32() - 1
+            at += 1
+        }
+        if row < 20000 {
+            node[at] = row.to_i32() + 1
+            at += 1
+        }
+        start[row + 1] = at.to_u32()
+    }
+    let widths: [u32; 20001] = [99; 20001]
+    let scratch: [i32; 90000] = [-99; 90000]
+    let need: [u64; 2] = [99, 99]
+    assert sample_widths_checked(20001, start, node, kind, mut widths, mut scratch, mut need) == 20000
+    assert need[0] == 20000
+    assert widths[20000] == 99
+    for row in 0..20000 {
+        assert widths[row] == 1
+    }
+}
+
+const RANDOM_ROWS: u64 = 2000
+
+priv struct RandomGraph {
+    start: [u32; 2001]
+    node: [i32; 16000]
+    kind: [u8; 16000]
+    lanes: [u32; 2000]
+}
+
+priv struct RandomLinks {
+    row: [i32; 8000]
+    node: [i32; 8000]
+    kind: [u8; 8000]
+    count: u64
+}
+
+priv fn add_link(row: u64, node: u64, kind: u8, mut links: RandomLinks) {
+    links.row[links.count] = row.to_i32()
+    links.node[links.count] = node.to_i32()
+    links.kind[links.count] = kind
+    links.count += 1
+}
+
+priv fn new_random_links() -> RandomLinks {
+    let rng = std.rand.seeded(11)
+    let links = RandomLinks { row: [0; 8000], node: [0; 8000], kind: [0; 8000], count: 0 }
+    for row in 0..RANDOM_ROWS {
+        let below = RANDOM_ROWS - 1 - row
+        let far: u64 = 0
+        if below > 0 {
+            far = if rng.below(3) == 0 { 1 + rng.below(std.num.min(12, below)) } else { 1 }
+            add_link(row, row + far, 0, mut links)
+        }
+        if below > 0 && rng.below(10) == 0 {
+            let other = 1 + rng.below(std.num.min(120, below))
+            if other != far {
+                add_link(row, row + other, rng.below(2).to_u8(), mut links)
+            }
+        }
+        for kind in 2..5 {
+            if rng.below(20) == 0 {
+                add_link(row, rng.below(RANDOM_ROWS), kind.to_u8(), mut links)
+            }
+        }
+    }
+    links
+}
+
+priv fn new_random_graph() -> RandomGraph {
+    let links = new_random_links()
+    let graph = RandomGraph { start: [0; 2001], node: [0; 16000], kind: [0; 16000], lanes: [0; 2000] }
+    for i in 0..links.count {
+        graph.start[links.row[i].to_u64() + 1] += 1
+        if links.kind[i] < 2 {
+            graph.start[links.node[i].to_u64() + 1] += 1
+        }
+    }
+    let next: [u64; 2000] = [0; 2000]
+    for row in 0..RANDOM_ROWS {
+        next[row] = graph.start[row].to_u64()
+        graph.start[row + 1] += graph.start[row]
+    }
+    for i in 0..links.count {
+        let row = links.row[i].to_u64()
+        graph.node[next[row]] = links.node[i]
+        graph.kind[next[row]] = links.kind[i]
+        next[row] += 1
+        if links.kind[i] < 2 {
+            let other = links.node[i].to_u64()
+            graph.node[next[other]] = links.row[i]
+            graph.kind[next[other]] = links.kind[i]
+            next[other] += 1
+        }
+    }
+    let heads: [u32; 2000] = [0; 2000]
+    let head_nodes: [u32; 2000] = [0; 2000]
+    let head_layout: [u32; 2000] = [0; 2000]
+    let stack: [u32; 2000] = [0; 2000]
+    let found = find_heads_checked(RANDOM_ROWS, graph.start, graph.node, graph.kind, mut heads)
+    assert found > 0
+    assert build_layout_checked(
+        RANDOM_ROWS,
+        graph.start,
+        graph.node,
+        graph.kind,
+        heads[..found.to_u64()],
+        mut graph.lanes,
+        mut head_nodes,
+        mut head_layout,
+        mut stack
+    ) == found
+    graph
+}
+
+const MOST_ITEMS: u64 = 64
+
+/// The first `crossing + 1` items are the dot and the crossing edges.
+priv struct RowItems {
+    words: [i32; 448]
+    count: u64
+    crossing: u64
+}
+
+priv fn add_item(a: i32, b: i32, target: i32, kind: i32, mut items: RowItems) {
+    assert items.count < MOST_ITEMS
+    put_item(items.count * ITEM_INTS, a, b, target, kind, mut items.words)
+    items.count += 1
+}
+
+priv fn items_of_row(graph: RandomGraph, row: u64) -> RowItems {
+    let items = RowItems { words: [-99; 448], count: 0, crossing: 0 }
+    let out: [i32; 192] = [99; 192]
+    let need: [u64; 2] = [99, 99]
+    let here = row.to_i32()
+    add_item(here, NONE, NONE, NONE, mut items)
+    let found = edges_in_row_checked(RANDOM_ROWS, graph.start, graph.node, graph.kind, row, mut out, mut need)
+    assert found >= 0
+    for i in 0..found.to_u64() {
+        add_item(out[i * 3], out[i * 3 + 1], NONE, out[i * 3 + 2], mut items)
+    }
+    items.crossing = found.to_u64()
+    if row > 0 {
+        for i in graph.start[row - 1].to_u64()..graph.start[row].to_u64() {
+            if graph.kind[i] == 2 || graph.kind[i] == 4 {
+                add_item(here - 1, NONE, graph.node[i], graph.kind[i].to_i32(), mut items)
+            }
+        }
+    }
+    if row + 1 < RANDOM_ROWS {
+        for i in graph.start[row + 1].to_u64()..graph.start[row + 2].to_u64() {
+            if graph.kind[i] == 3 {
+                add_item(NONE, here + 1, graph.node[i], 3, mut items)
+            }
+        }
+    }
+    items
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sort_items_checked(layout_of_row: [u32], count: u64, mut words: [i32]) {
+    let order = MOST_ITEMS * ITEM_INTS
+    for i in 0..count {
+        words[order + i] = i.to_i32()
+    }
+    sort_by_lane(layout_of_row, 0, order, order + MOST_ITEMS, count, mut words)
+}
+
+priv fn is_strict_weak_order(ranks: [i64], count: u64) -> bool {
+    for a in 0..count {
+        for b in 0..count {
+            let ab = ranks[a * count + b]
+            if ab > 0 {
+                continue
+            }
+            for c in 0..count {
+                let bc = ranks[b * count + c]
+                let ac = ranks[a * count + c]
+                if bc <= 0 && (ac > 0 || (ac == 0 && ab + bc < 0)) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+test "the lane order of a row does not depend on the order of its crossing edges" {
+    let graph = new_random_graph()
+    let rng = std.rand.seeded(12)
+    let unordered: u64 = 0
+    let most: u64 = 0
+    for row in 0..RANDOM_ROWS {
+        let items = items_of_row(graph, row)
+        let count = items.count
+        most = std.num.max(most, count)
+        let ranks: [i64; 4096] = [0; 4096]
+        for a in 0..count {
+            for b in 0..count {
+                let x = element_at(items.words, a * ITEM_INTS)
+                let y = element_at(items.words, b * ITEM_INTS)
+                ranks[a * count + b] = order(x, y, graph.lanes)
+            }
+        }
+        if !is_strict_weak_order(ranks, count) {
+            unordered += 1
+            continue
+        }
+        let mixed = items_of_row(graph, row)
+        let from: [u64; 64] = [0; 64]
+        for i in 0..count {
+            from[i] = i
+        }
+        rng.shuffle(mut from[1..items.crossing + 1])
+        for i in 0..count {
+            for word in 0..ITEM_INTS {
+                mixed.words[i * ITEM_INTS + word] = items.words[from[i] * ITEM_INTS + word]
+            }
+        }
+        sort_items_checked(graph.lanes, count, mut items.words)
+        sort_items_checked(graph.lanes, count, mut mixed.words)
+        for place in 0..count {
+            let first = items.words[MOST_ITEMS * ITEM_INTS + place].to_u64()
+            let second = mixed.words[MOST_ITEMS * ITEM_INTS + place].to_u64()
+            assert first == from[second]
+        }
+    }
+    assert most == 15
+    // The order of these rows has a cycle or a tie that does not carry over, and the test skips them.
+    assert unordered == 5
+}

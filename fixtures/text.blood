@@ -176,6 +176,48 @@ pub fn edges_to_text(edges: [i32]) -> str {
     std.text.join(texts, " ")
 }
 
+/// `rows` holds packed rows. The colours are the ones JetBrains' test uses, so the colours in `rows` are not read.
+pub fn rows_to_text(rows: [i32], node_kind: [u8]) -> str {
+    let lines: Vec<str> = []
+    let at: u64 = 0
+    while at < rows.len() {
+        let row = rows[at]
+        let texts: Vec<(i32, str)> = []
+        for i in 0..rows[at + 2].to_u64() {
+            texts.push(element_to_text(row, rows[at + 3 + i * 8..at + 11 + i * 8], node_kind))
+        }
+        texts.sort_by({ a, b => a.0.cmp(b.0) })
+        lines.push(std.text.join([text.1.clone() for text in texts], "\n  "))
+        at += 3 + rows[at + 2].to_u64() * 8
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn element_to_text(row: i32, element: [i32], node_kind: [u8]) -> (i32, str) {
+    let flags = element[0]
+    let place = element[1]
+    let up = element[4]
+    let down = element[5]
+    if flags % 2 == 0 {
+        let letter = std.text.from_scalar(node_kind[up.to_u64()].to_u32())
+        return (1024 * place, "Node|-$row:$place|-$up:Unselect(${up}_$letter)")
+    }
+    let is_down = flags / 2 % 2 == 1
+    let other = element[2]
+    let direction = if is_down { "DOWN" } else { "UP" }
+    let arrow = if flags / 4 % 2 == 1 { "_ARROW" } else { "" }
+    let style = if flags / 16 % 4 == 1 { "DASHED" } else { "SOLID" }
+    let colour = if up == core.NONE { down } else if down == core.NONE { up } else { up + down }
+    let ends = "${number_or_n(up)}:${number_or_n(down)}:${number_or_n(element[6])}"
+    let letter = ["U", "D", "N", "P", "O"][element[7].to_u64()].clone()
+    let text = "Edge:$direction$arrow:$style|-$row:$place:$other|-$colour:Unselect(${ends}_$letter)"
+    (1024 * place + (if is_down { 128 } else { 64 }) + other, text)
+}
+
+priv fn number_or_n(value: i32) -> str {
+    if value == core.NONE { "n" } else { "$value" }
+}
+
 priv fn parse_records(text: str) -> Vec<Record> fails { BadLine } {
     let records: Vec<Record> = []
     for line in text.lines() {
