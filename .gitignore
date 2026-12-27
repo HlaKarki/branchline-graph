@@ -5,6 +5,7 @@ loader/graph.wasm
 loader/dist/
 loader/LICENSE
 loader/NOTICE
+loader/README.md
 loader/*.tgz
 /build/
 bench/.cache/

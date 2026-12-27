@@ -21,7 +21,7 @@ test('npm packs the build, the wasm file and the texts of the repository, and no
     const path = `dist/${name.replace(/\.ts$/, '')}`
     return [`${path}.js`, `${path}.d.ts`]
   })
-  const texts = ['LICENSE', 'NOTICE']
+  const texts = ['LICENSE', 'NOTICE', 'README.md']
   expect(files).toEqual([...built, ...texts, 'graph.wasm', 'package.json'].sort())
 
   const { types, default: entry } = manifest.exports['.']

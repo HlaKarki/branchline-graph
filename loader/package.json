@@ -25,8 +25,8 @@
   ],
   "scripts": {
     "build": "rm -rf dist && tsc --rootDir src --outDir dist --declaration --stripInternal",
-    "prepack": "test -f graph.wasm && bun run build && cp ../LICENSE ../NOTICE .",
-    "postpack": "rm LICENSE NOTICE",
+    "prepack": "test -f graph.wasm && bun run build && cp ../LICENSE ../NOTICE ../README.md .",
+    "postpack": "rm LICENSE NOTICE README.md",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test"
   },
   "devDependencies": {
