@@ -3,7 +3,6 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -12,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import manifest from '../package.json' with { type: 'json' }
 import { Graph } from '../src/index.js'
@@ -32,10 +31,9 @@ describe('npm pack', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'branchline-graph-package-'))
     copy = join(root, 'loader')
-    mkdirSync(copy)
     for (const name of TEXTS) copyFileSync(join(loaderFolder, '..', name), join(root, name))
-    for (const name of ['package.json', 'tsconfig.json', 'graph.wasm']) copyFileSync(join(loaderFolder, name), join(copy, name))
-    cpSync(join(loaderFolder, 'src'), join(copy, 'src'), { recursive: true })
+    const left = ['node_modules', 'dist'].map((name) => join(loaderFolder, name))
+    cpSync(loaderFolder, copy, { recursive: true, filter: (path) => !left.includes(path) })
     symlinkSync(join(loaderFolder, 'node_modules'), join(copy, 'node_modules'))
   })
   afterEach(() => rmSync(root, { recursive: true }))
@@ -59,6 +57,9 @@ describe('npm pack', () => {
       return [`${path}.js`, `${path}.d.ts`]
     })
     expect(files).toEqual([...built, ...TEXTS, 'graph.wasm', 'package.json'].sort())
+
+    // npm drops a path outside the package without a word.
+    expect(manifest.files.filter((path) => relative(copy, join(copy, path)).startsWith('..'))).toEqual([])
 
     const { types, default: entry } = manifest.exports['.']
     for (const path of [types, entry, manifest.exports['./graph.wasm'], manifest.bin['branchline-graph']]) {
