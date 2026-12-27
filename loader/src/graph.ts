@@ -473,6 +473,9 @@ export class View {
    * @internal
    */
   drawPacked(packed: Int32Array, above: 0 | 1): Int32Array {
+    if (packed.buffer !== this.#engine.buffer) {
+      throw new EngineError('EngineFailed', 'These rows are not in the memory of the engine. Draw what pack returned.')
+    }
     const length = this.#engine.callSized(
       'bg_draw_cells',
       { output: this.#cells, scratch: this.#scratch, need: this.#need },

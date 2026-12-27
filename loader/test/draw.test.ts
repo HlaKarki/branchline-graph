@@ -231,6 +231,17 @@ describe('the picture', () => {
   })
 })
 
+test('drawPacked refuses rows that are not in the memory of its engine', () => {
+  const log = `${'a'.repeat(40)} 1\n`
+  const [view, other] = [load(log).view(), load(log).view()]
+  for (const packed of [view.rows(0, 1), other.pack(0, 1), new Int32Array(0)]) {
+    const error = errorOf(() => view.drawPacked(packed, 0))
+    expect(error.code).toBe('EngineFailed')
+    expect(error.message).toBe('These rows are not in the memory of the engine. Draw what pack returned.')
+    expect(view.drawPacked(view.pack(0, 1), 0)).toEqual(view.draw(0, 1))
+  }
+})
+
 test('draw refuses the rows that rows refuses', () => {
   const view = load(`${'a'.repeat(40)} 1\n`).view()
   expect(view.draw(0, 0).length).toBe(0)
