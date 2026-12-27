@@ -1,6 +1,6 @@
 # Branchline graph
 
-Branchline graph turns the commit records of `git log` into the rows of a commit graph: where each dot goes, where each line goes, and the colour of both. The lane order and the colours are those of the Git log in JetBrains IDEs. The engine is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. You can draw the rows in your own program, or print them with the `branchline-graph` command.
+Branchline graph turns the commit records of `git log` into the rows of a commit graph: where each dot goes, where each line goes, and the colour of both. Give it your branches and tags too, and it orders and colours the lanes like the Git log in JetBrains IDEs. On the 83,404 commits of Git's own history, with its branch and tags, the rows are identical to those of JetBrains' compiled code. [How close it is to JetBrains](#how-close-it-is-to-jetbrains) has the limits of that check and the known differences. The engine is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. You can draw the rows in your own program, or print them with the `branchline-graph` command.
 
 ```
 ●  fbe8d30 (tag: v2.48.0)
@@ -74,7 +74,7 @@ You can load part of a history. The last commit then draws no line to a parent o
 
 | Flag | What it does |
 | --- | --- |
-| `--refs <file>` | Shows branch and tag names, and colours the lanes by branch |
+| `--refs <file>` | Shows branch and tag names, and uses them to order and colour the lanes |
 | `--max-count <n>` | Prints only the first n commits. The whole input still loads |
 | `--color auto\|always\|never` | `auto` is the default |
 | `--help` | Shows the flags and the 2 Git commands |
@@ -89,7 +89,7 @@ You can load part of a history. The last commit then draws no line to a parent o
 | `│` | A line |
 | `╲` `╱` | A line that moves to another column |
 | `├` `┤` `┬` `┴` `╭` `╮` `╰` `╯` `─` | Lines that split or join |
-| `┼` | Two lines that cross |
+| `┼` | Two lines that cross, or a line that splits or joins on both sides, as in `╭─┼─┬─╮` |
 | `↓` `↑` | A long line is cut here, and continues at the other arrow |
 | `▼` `▲` | An arrow on a long line that is not cut. The command cuts long lines, so it never prints these |
 | `┆` | A dashed line. No `git log` output makes one in this version |
@@ -126,13 +126,13 @@ b28fb93 column 0 colour null lines [ '0 to 0', '0 to 1' ]
 75848 commits, recommended width 7
 ```
 
-The main lane has the colour `null` because this example passes no refs. Pass the bytes of `refs.txt` to `finish` to colour it by its branch.
+The main lane has the colour `null` because this example passes no refs. Pass the bytes of `refs.txt` to `finish` to colour it by its branch or tag.
 
 | Call | What it gives |
 | --- | --- |
 | `Graph.begin(root?, options?)` | A loader. `root` is a number for the repository, and this version does not use it |
 | `loader.push(bytes)` | Adds the next bytes of the `git log` output, cut anywhere |
-| `loader.finish(refs?)` | The graph. `refs` holds one `<hash> <full ref name>` per line |
+| `loader.finish(refs?)` | The graph. `refs` is bytes with one `<hash> <full ref name>` per line, and it decides the order and the colours of the lanes |
 | `graph.commitCount` | The number of commits |
 | `graph.indexOf(hash)` | The number of a commit, or `undefined` if it is not loaded. It takes the full lowercase hash |
 | `graph.hashOf(index)` | The hash of a commit number, or `undefined` |
@@ -144,8 +144,30 @@ The main lane has the colour `null` because this example passes no refs. Pass th
 | `view.rowOf(index)` | The row of a commit number, or `undefined` |
 | `view.setLongLinesHidden(on)` | Cuts long lines or shows them whole, and returns the row ranges to draw again, each `{ start, end }` without `end` |
 | `view.free()` | Gives the memory of the view back |
-| `unpackRows(packed)` | An array of `Row`: `commit`, `head`, `dot` and `lines` |
-| `colorOf(color)` | `[red, green, blue]`, or `null` for the default text colour |
+| `unpackRows(packed)` | An array of `Row`, described below |
+| `colorOf(color)` | `[red, green, blue]` for a `color` of a dot or a line, or `null` for the default text colour |
+
+A `Row` has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `commit` | The number of the commit, for `graph.hashOf` |
+| `head` | The row of the branch tip whose lane the commit is in |
+| `dot` | `column`, `color` and `highlighted` of the commit's dot |
+| `lines` | An array of `Line`: the parts of lines in this row. A line from one row to the next has a part in both rows |
+
+A `Line` has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `column` | Its column in this row |
+| `direction` | `'down'` for a part that goes to the next row, `'up'` for one that goes to the row above |
+| `otherColumn` | Its column in that other row |
+| `style` | `'solid'`, `'dashed'` or `'dotted'`. Every line of a `git log` is solid in this version |
+| `arrow` | `true` if the part has an arrow |
+| `terminal` | `true` if the line stops at this arrow and connects to no other row |
+| `color` | A colour number for `colorOf` |
+| `highlighted` | Always `false` in this version, and so is that of a dot |
 
 `recommendedWidth` can be 0 for a graph that is not empty, so draw at least as wide as the rows on screen.
 
@@ -167,17 +189,43 @@ A call that fails throws an `EngineError` with one of these codes:
 | `OutOfRange` | An argument is outside its range | Call again with a valid argument |
 | `EngineFailed` | `graph.wasm` cannot be read or started, the engine stopped, or you called something after `free` or `finish` | Read the message. If the engine stopped, load the graph again |
 
-## Two rules about the order and the seed
+## How close it is to JetBrains
 
-**Ties in the JetBrains order.** JetBrains sorts the parts of a row with a comparison that sometimes has no defined order: two parts tie, or three parts form a cycle. This engine then uses one fixed order. With long lines cut, it happened in 3 of 10,000 rows (0.03%) of generated histories with many branches, in none of the 83,404 rows of Git's own history, and in none of the 1,531,081 rows of the Linux kernel.
+The match needs the refs. A branch tip is a commit with a branch, or one with no child in the input. The names of its branches and tags decide which tip gets the first lane, and what colour that lane has. Without refs you still get a graph, but its lanes can be in another order: in one small test history, a commit moves from column 0 to column 1.
 
-**Random numbers.** The core uses none. The loader gives each graph a random hash seed, to stop a prepared repository from making the load slow. No output depends on the seed.
+The rows were compared with those of the compiled graph code in WebStorm 2026.3.0.1: the columns, the lines, the arrows and the colour numbers. All of these were identical:
+
+| History | Rows | Refs |
+| --- | --- | --- |
+| Git | 83,404 | 1 branch and 1,021 tags |
+| 2 test histories in `loader/test/golden` | 13 and 268 | Branches and tags |
+| The Linux kernel | 1,531,081 | None |
+
+The check has 2 limits. It ran with long lines cut, as a new view has them. And the order of the refs did not come from compiled code: a few lines written for the check, after the JetBrains source, sorted the names and turned them into colour numbers.
+
+These are the known differences:
+
+**Branch tips with no ref.** JetBrains orders them by an internal number that is not in the input, and this engine orders them by row. If you pass no refs, or a commit with no child has no branch or tag, those lanes can be in another order than in the IDE.
+
+**Two parents that are both outside the input.** JetBrains can keep the 2 lines to them in another order. The lines look the same, so you see no difference.
+
+**Ties in the JetBrains order.** JetBrains sorts the parts of a row with a comparison that sometimes has no defined order: two parts tie, or three parts form a cycle. This engine then uses one fixed order, so the columns of that row can differ from the IDE. With long lines cut, it happened in 3 of 10,000 rows (0.03%) of generated histories with many branches, in none of the 83,404 rows of Git's own history, and in none of the 1,531,081 rows of the Linux kernel.
+
+## Random numbers
+
+The core uses none. The loader gives each graph a random hash seed, to stop a prepared repository from making the load slow. No output depends on the seed.
 
 ## Benchmark
 
-`node bench/run.ts` loads the history of the Linux kernel in 3 engines: the native build, the WebAssembly file under Node, and a TypeScript baseline that does the same work. The first run downloads about 900 MB. `node bench/run.ts --commits 100000` measures a made-up history and downloads nothing. Run `scripts/check.sh` first, because the benchmark needs its builds.
+`node bench/run.ts` loads the history of the Linux kernel in 3 engines: the native build, the WebAssembly file under Node, and a TypeScript baseline that parses the records, builds the edges and orders the lanes, but does not sort the branch tips, pick colours or make rows. The first run downloads about 900 MB. `node bench/run.ts --commits 100000` measures a made-up history and downloads nothing. Run `scripts/check.sh` first, because the benchmark needs its builds.
 
-The table is from commit `4477b08`, on an Apple M2 Max with 12 cores. The machine was busy: the load average was 372.5. Read the CPU times, because the wall times include waiting for a core.
+The table is from commit `4477b08`, on an Apple M2 Max with 12 cores. The command names the newest commit to load, so you can load the same history:
+
+```sh
+node bench/run.ts --head a79543c10b2022bbe6bc557a4c2f945f3b959e9e
+```
+
+The machine was busy: the load average was 372.5. Read the CPU times, because the wall times include waiting for a core.
 
 ```
 Streamed: the input comes in pieces of 1 MiB, and no engine knows its size
@@ -324,7 +372,7 @@ Compare the engines inside one mode only. The two modes give them different work
 ## Work on the engine
 
 - `scripts/check.sh` builds everything and runs every test.
-- `cd loader && bun run build && node dist/cli.js draw` runs the command from your checkout. It needs `scripts/build-wasm.sh` once.
+- `cd loader && bun install && bun run build && node dist/cli.js draw` runs the command from your checkout. It needs `scripts/build-wasm.sh` once.
 - `scripts/build-cli.sh && build/branchline-graph draw` runs the native build. It has only the flags `--refs` and `--max-count`, and prints no colour.
 
 `AGENTS.md` has the rules for the code.
