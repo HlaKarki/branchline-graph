@@ -11,7 +11,9 @@ priv struct Options {
     max_count: u64
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
+pub fn main() -> u8 needs {
+    std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.HostTelemetry, std.sys.Random, std.sys.Stdio
+} {
     try {
         run(std.os.args())?
         0
@@ -44,11 +46,17 @@ priv fn usage_error(move message: str) -> Failure {
 
 priv fn run(
     args: Vec<str>
-) needs { std.sys.Fs, std.sys.Random, std.sys.Stdio } fails { Failure, std.sys.IoError, std.os.Errno } {
+) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.HostTelemetry, std.sys.Random, std.sys.Stdio
+} fails { Failure, std.sys.IoError, std.os.Errno } {
     if args.len() == 0 {
         fail usage_error("No command. Run: branchline-graph draw")
     }
     let command = args[0]
+    if command == "bench" {
+        run_bench(args[1..])?
+        return
+    }
     if command != "draw" {
         fail usage_error("Unknown command $command. Run: branchline-graph draw")
     }

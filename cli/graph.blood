@@ -125,6 +125,11 @@ pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
 
 /// Builds the lines and the lanes once all the records are in.
 pub fn build(mut g: Graph, refs: [u8]) fails { Failure } {
+    build_edges(mut g)?
+    build_lanes(mut g, refs)?
+}
+
+pub fn build_edges(mut g: Graph) fails { Failure } {
     let n = g.st[core.ST_COMMITS]
     g.commits = n
     let not_loaded: Vec<u32> = Vec.filled(g.st[core.ST_HASHES] - n, 0)
@@ -150,10 +155,10 @@ pub fn build(mut g: Graph, refs: [u8]) fails { Failure } {
         mut g.edge_kind
     )
     let _ = count_of(built, "build_graph")?
-    build_lanes(mut g, refs)?
 }
 
-priv fn build_lanes(mut g: Graph, refs: [u8]) fails { Failure } {
+/// Call it after `build_edges`.
+pub fn build_lanes(mut g: Graph, refs: [u8]) fails { Failure } {
     let n = g.commits
     let heads: Vec<u32> = Vec.filled(n, 0)
     let found = core.find_heads(n, g.edge_start, g.edge_node, g.edge_kind, mut heads)

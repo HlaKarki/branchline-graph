@@ -1,0 +1,110 @@
+namespace cli
+
+priv const BENCH_USAGE: str = "bench takes <records file> <number of loads> <hash seed> <number of rows>."
+
+@derive(Copy)
+priv struct Moment {
+    wall_ns: u64
+    cpu_ns: u64
+}
+
+/// Loads one file of commit records several times and prints the timings as one line of JSON, for bench/run.ts.
+pub fn run_bench(
+    args: [str]
+) needs {
+    std.sys.Clock, std.sys.Fs, std.sys.HostTelemetry, std.sys.Stdio
+} fails { Failure, std.sys.IoError } {
+    if args.len() != 4 {
+        fail usage_error(BENCH_USAGE.clone())
+    }
+    let loads = bench_number(args[1])?
+    let seed = bench_number(args[2])?
+    let most_rows = bench_number(args[3])?
+    let bytes = read_records(args[0])?
+    let texts: Vec<str> = []
+    for _ in 0..loads {
+        texts.push(load_once(bytes, seed, most_rows)?)
+    }
+    let peak = match std.perf.peak_rss_bytes() {
+        .Some(peak) => "$peak"
+        .None => "null"
+    }
+    let line = "{\"loads\":[${std.text.join(texts, ",")}],\"peakBytes\":$peak}\n"
+    std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(line))?
+}
+
+priv fn bench_number(text: str) -> u64 fails { Failure } {
+    try {
+        std.num.parse_u64(text)?
+    } catch {
+        _ => fail usage_error(BENCH_USAGE.clone())
+    }
+}
+
+priv fn read_records(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    try {
+        std.sys.Fs.read(path)?
+    } catch {
+        _ => fail Failure { message: "Cannot read records file $path", exit_code: 1 }
+    }
+}
+
+priv fn load_once(
+    bytes: [u8],
+    seed: u64,
+    most_rows: u64
+) -> str needs { std.sys.Clock, std.sys.HostTelemetry } fails { Failure } {
+    let started = moment_now()
+    let graph = new_graph(seed)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + PIECE_BYTES, bytes.len())
+        while end < bytes.len() && bytes[end - 1] != '\n' {
+            end += 1
+        }
+        add_records(mut graph, bytes[at..end])?
+        at = end
+    }
+    let parsed = moment_now()
+    build_edges(mut graph)?
+    let built = moment_now()
+    build_lanes(mut graph, [])?
+    let laid_out = moment_now()
+
+    // The first call grows the canvas, so the second one shows what a scroll costs.
+    let canvas = new_canvas()
+    let rows = std.num.min(most_rows, graph.commits)
+    let _ = pack_rows(graph, 0, rows, mut canvas)?
+    let rows_started = moment_now()
+    let _ = pack_rows(graph, 0, rows, mut canvas)?
+    let rows_ended = moment_now()
+
+    let fields: Vec<str> = [
+        time_json("parse", started, parsed)
+        time_json("build", parsed, built)
+        time_json("lanes", built, laid_out)
+        time_json("rows", rows_started, rows_ended)
+        "\"commits\":${graph.commits}"
+        "\"edges\":${graph.edge_node.len()}"
+        "\"checksum\":${lane_checksum(graph)}"
+    ]
+    "{${std.text.join(fields, ",")}}"
+}
+
+priv fn moment_now() -> Moment needs { std.sys.Clock, std.sys.HostTelemetry } {
+    let cpu_ns = std.sys.HostTelemetry.sample().proc_cpu_ns
+    Moment { wall_ns: std.sys.Clock.now(), cpu_ns }
+}
+
+priv fn time_json(name: str, start: Moment, end: Moment) -> str {
+    "\"$name\":{\"wallNs\":${end.wall_ns - start.wall_ns},\"cpuNs\":${end.cpu_ns - start.cpu_ns}}"
+}
+
+/// The sum of lane number times row number, counted from 1, modulo 2^32.
+priv fn lane_checksum(graph: Graph) -> u64 {
+    let sum: u64 = 0
+    for row in 0..graph.commits {
+        sum = (sum + graph.layout_index[row].to_u64() * (row + 1)) & 0xFFFFFFFF
+    }
+    sum
+}

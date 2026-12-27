@@ -22,4 +22,8 @@ cd loader
 bun install --frozen-lockfile
 bun run typecheck
 bun run build
+node_modules/.bin/tsc -p ../bench
+bun test
+
+cd ../bench
 bun test

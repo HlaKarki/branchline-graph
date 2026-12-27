@@ -1,6 +1,8 @@
 Package {
     name: "cli"
     entry: "cli.main"
+    // `bench` reads the CPU time of its process, and the standard library asks the system for that through C.
+    ffi: .Some { value: Ffi { symbols: [] } }
     deps: [
         Dep { name: "core" }
         Dep { name: "draw" }

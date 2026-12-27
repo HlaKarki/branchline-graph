@@ -4,3 +4,4 @@ node_modules/
 loader/graph.wasm
 loader/dist/
 /build/
+bench/.cache/
