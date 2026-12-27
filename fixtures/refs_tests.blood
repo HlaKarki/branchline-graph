@@ -221,6 +221,76 @@ test "order_heads sorts 100000 branches on as many commits" {
     }
     let head_color: Vec<i32> = Vec.filled(100000, 99)
     assert core.color_heads(many.refs, many.entries, 100000, sorted, mut head_color) == 0
+    // `String.hashCode` in Java of "000000", "000001", "050000" and "099999".
+    assert head_color[0] == 1420005888
+    assert head_color[1] == 1420005889
+    assert head_color[50000] == 1424623493
+    assert head_color[99999] == 1428594633
+}
+
+// 40 digits that end in the 6 digits of `row`.
+priv fn push_row_hash(mut text: Vec<u8>, row: u64) {
+    for _ in 0..34 {
+        text.push('a')
+    }
+    let unit: u64 = 100000
+    while unit > 0 {
+        text.push('0' + (row / unit % 10).to_u8())
+        unit /= 10
+    }
+}
+
+test "parse_refs reads 100000 refs on as many commits into arrays of the size that the loader uses" {
+    let n: u64 = 100000
+    let log: Vec<u8> = []
+    let refs: Vec<u8> = []
+    // One character is the shortest name, so these lines need every entry that the size allows.
+    let shortest: Vec<u8> = []
+    for row in 0..n {
+        push_row_hash(mut log, row)
+        log.push_bytes(b" 1\n")
+        push_row_hash(mut refs, n - 1 - row)
+        refs.push_bytes(b" refs/heads/b\n")
+        push_row_hash(mut shortest, row)
+        shortest.push_bytes(b" b\n")
+    }
+    let st: [u64; 8] = [0; 8]
+    let keys: Vec<u8> = Vec.filled(n * 40, 255)
+    let table: Vec<u32> = Vec.filled(262144, 3)
+    let node_of_hash: Vec<i32> = Vec.filled(n, 77)
+    let hash_of_row: Vec<u32> = Vec.filled(n, 99)
+    let time: Vec<i64> = Vec.filled(n, 99)
+    let parent_start: Vec<u32> = Vec.filled(n + 1, 99)
+    let parents: Vec<i32> = Vec.filled(n, 99)
+    assert core.parse_chunk(
+        log,
+        mut st,
+        mut keys,
+        7,
+        mut table,
+        mut node_of_hash,
+        mut hash_of_row,
+        mut time,
+        mut parent_start,
+        mut parents
+    ) == 100000
+    let not_loaded: [u32; 1] = [99]
+    assert core.resolve_parents(mut st, mut node_of_hash, mut parent_start, mut parents, mut not_loaded) == 0
+
+    let entries: Vec<u32> = Vec.filled((refs.len() + 1) / 43 * 5, 99)
+    assert core.parse_refs(refs, mut st, keys, 7, table, node_of_hash, mut entries) == 100000
+    for i in 0..n {
+        let name_at = i * 54 + 52
+        assert entries[i * 5..i * 5 + 5] == [(n - 1 - i).to_u32(), 3, name_at.to_u32(), 1, 1]
+    }
+
+    let without_last_line_end = shortest[..shortest.len() - 1]
+    entries = Vec.filled((without_last_line_end.len() + 1) / 43 * 5, 99)
+    assert entries.len() == n * 5
+    assert core.parse_refs(without_last_line_end, mut st, keys, 7, table, node_of_hash, mut entries) == 100000
+    for i in 0..n {
+        assert entries[i * 5..i * 5 + 5] == [i.to_u32(), 7, (i * 43 + 41).to_u32(), 1, 0]
+    }
 }
 
 test "order_heads takes 100000 refs with one name on one commit" {

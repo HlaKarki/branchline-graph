@@ -286,6 +286,9 @@ priv fn arrow_of_part(part: Part, row: i32, limits: LineLimits) -> i32 {
     0
 }
 
+// The walk keeps its own count, so that a wrong constant in the core cannot hide.
+const WALKED_INTS: u64 = 8
+
 priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: LineLimits) -> Vec<i32> {
     let n = graph.node_kind.len()
     let shown = [shown_parts(graph, lanes, row, limits) for row in 0..n]
@@ -325,7 +328,7 @@ priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: LineLimits) -> Ve
                 }
             }
         }
-        for word in [here, core.NONE, (lines.len() / core.ELEMENT_INTS + 1).to_i32()] {
+        for word in [here, core.NONE, (lines.len() / WALKED_INTS + 1).to_i32()] {
             words.push(word)
         }
         for word in lines {

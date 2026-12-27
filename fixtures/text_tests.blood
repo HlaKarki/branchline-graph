@@ -25,6 +25,33 @@ test "every input file has an expected output file" {
     }
 }
 
+test "every commit file parses to one row per line that is not empty" {
+    provide { std.sys.Host } {
+        for i in 0..2 {
+            let folder = FOLDERS[i]
+            let files: u64 = 0
+            for entry in std.sys.Fs.list("fixtures/data/$folder")? {
+                if !entry.name.ends_with("_in.txt") {
+                    continue
+                }
+                files += 1
+                let text = read_in(folder, entry.name.replace("_in.txt", ""))?
+                let commits = parse_commits(text)?
+                let rows = [line.clone() for line in text.lines() if !line.is_empty()].len()
+                assert rows > 0
+                assert commits.ids.len() == rows
+                assert commits.parent_start.len() == rows + 1
+                assert commits.parent_start[rows].to_u64() == commits.parents.len()
+                for parent in commits.parents {
+                    assert parent < rows.to_i32() && parent != -1
+                    assert parent >= -1 - commits.not_loaded.len().to_i32()
+                }
+            }
+            assert files * 2 == FILE_COUNTS[i]
+        }
+    }
+}
+
 test "parse_commits reads one row per line" {
     provide { std.sys.Host } {
         let text = read_in("graphBuilder", "simple")?

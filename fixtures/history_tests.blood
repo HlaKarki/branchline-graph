@@ -1,0 +1,170 @@
+namespace fixtures
+
+const LONG_LIVED: u64 = 3
+
+@derive(Copy)
+priv struct Feature {
+    base: u64
+    tip: i32
+    left: u64
+}
+
+priv struct History {
+    commits: CommitFixture
+    tips: Vec<u32>
+}
+
+// Commits come oldest first here, and the fixture lists them newest first.
+priv fn grow_history(seed: u64, n: u64) -> History {
+    let rng = std.rand.seeded(seed)
+    let made: Vec<Vec<i32>> = [[], [0], [0]]
+    let tips: Vec<i32> = [0, 1, 2]
+    let features: Vec<Feature> = []
+    while made.len() < n {
+        let next = made.len().to_i32()
+        let roll = rng.below(100)
+        let base = rng.below(LONG_LIVED)
+        let done = [i for i in 0..features.len() if features[i].left == 0 && features[i].base == base]
+        if roll < 12 && features.len() < 12 {
+            let from = tips[base]
+            for _ in 0..rng.below(4) * 5 {
+                from = if made[from.to_u64()].is_empty() { from } else { made[from.to_u64()][0] }
+            }
+            made.push([from])
+            features.push(Feature { base, tip: next, left: rng.below(12) })
+        } else if roll < 45 && !done.is_empty() {
+            let merged: Vec<u64> = [done[0]]
+            if done.len() > 1 && rng.below(4) == 0 {
+                merged = done
+            }
+            let parents: Vec<i32> = [tips[base]]
+            for i in merged {
+                parents.push(features[i].tip)
+            }
+            made.push(parents)
+            features = [features[i] for i in 0..features.len() if !merged.contains(i)]
+            tips[base] = next
+        } else if roll < 48 {
+            let from = (base + 1) % LONG_LIVED
+            made.push([tips[base], tips[from]])
+            tips[base] = next
+        } else {
+            let open = [i for i in 0..features.len() if features[i].left > 0]
+            if open.is_empty() || rng.below(4) == 0 {
+                made.push([tips[base]])
+                tips[base] = next
+            } else {
+                let i = open[rng.below(open.len())]
+                let parents: Vec<i32> = [features[i].tip]
+                if rng.below(8) == 0 {
+                    parents.push(tips[features[i].base])
+                }
+                made.push(parents)
+                features[i].tip = next
+                features[i].left -= 1
+            }
+        }
+    }
+
+    let last = n.to_i32() - 1
+    let ids: Vec<str> = []
+    let parent_start: Vec<u32> = [0]
+    let parents: Vec<i32> = []
+    for row in 0..n {
+        ids.push("$row")
+        for parent in made[n - 1 - row] {
+            parents.push(last - parent)
+        }
+        parent_start.push(parents.len().to_u32())
+    }
+    History {
+        commits: CommitFixture { ids, parent_start, parents, not_loaded: [] }
+        tips: [(last - tip).to_u32() for tip in tips]
+    }
+}
+
+@derive(Copy, Eq, Show)
+priv struct Disorder {
+    rows: u64
+    unordered: u64
+    cyclic: u64
+    widest: u64
+}
+
+priv fn rank_of(a: Part, b: Part, lanes: [u32]) -> i64 {
+    match core.compare_elements(to_element(a), to_element(b), lanes) {
+        .Less => -1
+        .Equal => 0
+        .Greater => 1
+    }
+}
+
+priv fn measure_disorder(graph: GraphFixture, lanes: [u32], limits: LineLimits, mut found: Disorder) {
+    for row in 0..graph.node_kind.len() {
+        let parts = shown_parts(graph, lanes, row, limits)
+        let count = parts.len()
+        let ranks: Vec<i64> = []
+        for a in parts {
+            for b in parts {
+                ranks.push(rank_of(a, b, lanes))
+            }
+        }
+        let unordered = false
+        let cyclic = false
+        for a in 0..count {
+            for b in 0..count {
+                let ab = ranks[a * count + b]
+                if ab > 0 {
+                    continue
+                }
+                for c in 0..count {
+                    let bc = ranks[b * count + c]
+                    let ac = ranks[a * count + c]
+                    if bc <= 0 && (ac > 0 || (ac == 0 && ab + bc < 0)) {
+                        unordered = true
+                        cyclic = cyclic || (ab < 0 && bc < 0 && ac > 0)
+                    }
+                }
+            }
+        }
+        found.rows += 1
+        found.unordered += if unordered { 1 } else { 0 }
+        found.cyclic += if cyclic { 1 } else { 0 }
+        found.widest = std.num.max(found.widest, count)
+    }
+}
+
+// A row counts as unordered when the comparator is no strict weak order on it: a cycle, or a tie that does not carry over.
+test "the JetBrains comparator cannot order 3 of 10000 rows of histories with many branches and merges" {
+    let hidden = Disorder { rows: 0, unordered: 0, cyclic: 0, widest: 0 }
+    let shown = hidden
+    let octopuses: u64 = 0
+    for seed in 1..=5 {
+        let history = grow_history(seed, 2000)
+        let starts = history.commits.parent_start.clone()
+        for row in 0..2000 {
+            octopuses += if starts[row + 1] - starts[row] > 2 { 1 } else { 0 }
+        }
+        let graph = build_commits(history.commits)
+        let heads = history.tips.clone()
+        for head in graph_heads(graph) {
+            if !heads.contains(head) {
+                heads.push(head)
+            }
+        }
+        let lanes = lanes_of(graph, heads).lanes
+        measure_disorder(graph, lanes, HIDDEN_LIMITS, mut hidden)
+        measure_disorder(graph, lanes, SHOWN_LIMITS, mut shown)
+    }
+    assert octopuses == 25
+    assert hidden == Disorder { rows: 10000, unordered: 3, cyclic: 3, widest: 19 }
+    assert shown == Disorder { rows: 10000, unordered: 3, cyclic: 3, widest: 30 }
+}
+
+test "the comparator cannot order more rows of a random graph" {
+    let found = Disorder { rows: 0, unordered: 0, cyclic: 0, widest: 0 }
+    for graph in random_graphs()? {
+        measure_disorder(graph, lanes_of(graph, graph_heads(graph)).lanes, HIDDEN_LIMITS, mut found)
+    }
+    assert found == Disorder { rows: 4000, unordered: 16, cyclic: 0, widest: 12 }
+}
