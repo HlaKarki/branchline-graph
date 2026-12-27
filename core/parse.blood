@@ -240,11 +240,17 @@ priv fn holds_key(keys: [u8], id: u64, raw: [u8]) -> bool {
 }
 
 priv fn first_slot(raw: [u8], mask: u64) -> u64 {
-    let prefix: u64 = 0
-    for i in 0..4 {
-        prefix = prefix * 256 + raw[i].to_u64()
+    // Made-up hashes can share most of their bytes, so every byte must move the slot.
+    let mixed: u64 = 0
+    for i in 0..raw.len() / 4 {
+        let word: u64 = 0
+        for j in 0..4 {
+            word = word * 256 + raw[4 * i + j].to_u64()
+        }
+        mixed = (mixed ^ word).wrapping_mul(0x9E3779B97F4A7C15)
+        mixed = mixed ^ (mixed >> 32)
     }
-    prefix & mask
+    mixed & mask
 }
 
 priv fn decode_hash(hex: [u8], mut raw: [u8]) -> u64 {
