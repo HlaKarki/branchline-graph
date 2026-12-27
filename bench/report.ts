@@ -46,12 +46,14 @@ const HEADINGS: ByMode<string> = {
 
 const notesOn = (rowsLabel: string, rows: number): string => `What the numbers include
 Compare the engines inside one mode only. The two modes give them different work.
-  ${MODE_LABELS.streamed}       As from a pipe. All three copy each piece into a buffer, keep the start of a line until the rest comes,
-                 start with a small hash table and small arrays, and grow them as they go.
-  ${MODE_LABELS.whole}      Nothing is copied or grown in Native Blood, because it makes room for the most hashes that the
-                 bytes can hold. WebAssembly does the same, but first copies the whole input into its memory. TypeScript
-                 makes room for its arrays the same way and picks the size of its hash table from the usual length of a
-                 line, so that table can be smaller, and it grows when the guess was too low.
+  ${MODE_LABELS.streamed}       As from a pipe. All three copy each piece into a buffer, and keep the start of a line there until the
+                 rest comes. All three start with a small hash table and small arrays. They build a bigger table when it
+                 gets too full, and move an array to a bigger one when it has no more room. Native Blood also writes
+                 zeros to the new room in its arrays.
+  ${MODE_LABELS.whole}      All three make each array once, with room for the most hashes that the bytes can hold, so no array
+                 grows. Native Blood and WebAssembly size the hash table the same way. TypeScript sizes it for lines of
+                 the usual length, and builds a bigger one when that was too small. WebAssembly copies the whole input
+                 into its memory first, and the other two read it in place.
   Parse          From the bytes in memory to numbered commits and parents: the hex hashes, the hash table, the times.
   Build          Repeated parents, missing parents and the sorted list of edges.
   Lane order     The branch tips and the lane number of each commit. The two engines also sort the tips and pick a

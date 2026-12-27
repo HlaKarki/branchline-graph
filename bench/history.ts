@@ -160,9 +160,18 @@ export function openCache(folder: string): string {
   }
   for (const name of readdirSync(cache)) {
     const owner = PARTIAL.exec(name)?.[1]
-    if (owner !== undefined && !isRunning(Number(owner))) rmSync(join(cache, name), { recursive: true, force: true })
+    if (owner !== undefined && !isRunning(Number(owner))) removeLeftover(join(cache, name))
   }
   return cache
+}
+
+function removeLeftover(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true })
+  } catch {
+    // A git that outlived its run can still write here, so a failure must not stop this run.
+    console.error(`Cannot remove ${path}, which a stopped run left. The next run tries again.`)
+  }
 }
 
 function isRunning(pid: number): boolean {

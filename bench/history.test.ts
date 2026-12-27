@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -76,4 +76,21 @@ test('a run removes what a stopped run left half written, and nothing else', asy
   await mkdir(join(cache, `linux.git.${ended}.partial`, 'objects'), { recursive: true })
   expect(openCache(cache)).toBe(cache)
   expect((await readdir(cache)).sort()).toEqual(kept.sort())
+})
+
+test('a leftover that cannot be removed stays, and the rest is still removed', async () => {
+  const ended = Bun.spawnSync(['true'], { timeout: LIMIT_MS }).pid
+  const [first, locked, last] = ['linux.git', 'made-up-5.log', 'made-up-6.log'].map((name) => `${name}.${ended}.partial`) as [string, string, string]
+  await mkdir(join(cache, locked))
+  for (const name of [first, join(locked, 'file'), last]) await writeFile(join(cache, name), '')
+  await chmod(join(cache, locked), 0o500)
+  const said = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    expect(openCache(cache)).toBe(cache)
+    expect(await readdir(cache)).toEqual([locked])
+    expect(said.mock.calls).toEqual([[`Cannot remove ${join(cache, locked)}, which a stopped run left. The next run tries again.`]])
+  } finally {
+    said.mockRestore()
+    await chmod(join(cache, locked), 0o700)
+  }
 })
