@@ -139,6 +139,23 @@ describe('draw prints the stored text', () => {
     expect(first!.out.match(/●/g)?.length).toBe(3000)
     expect(second).toEqual(first!)
   })
+
+  test('from rows that Node packs once per batch', async () => {
+    const countPacks = `
+      const { Instance } = WebAssembly
+      let packs = 0
+      WebAssembly.Instance = class {
+        constructor(module) {
+          const { exports } = new Instance(module)
+          this.exports = { ...exports, bg_color_rows: (...args) => (packs++, exports.bg_color_rows(...args)) }
+        }
+      }
+      process.on('exit', () => process.stderr.write(packs + ' packs'))`
+    const lines = Array.from({ length: 3000 }, (_, i) => `${hashOf(i)} 1 ${i < 2999 ? hashOf(i + 1) : ''}\n`)
+    const preload = `data:text/javascript,${encodeURIComponent(countPacks)}`
+    const { code, err } = await run(['node', '--import', preload, cli, 'draw'], new Blob(lines))
+    expect({ code, err }).toEqual({ code: 0, err: '6 packs' })
+  })
 })
 
 describe('--max-count', () => {

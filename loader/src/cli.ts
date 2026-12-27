@@ -109,10 +109,14 @@ async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<v
   const rows = Math.min(maxCount, view.rowCount)
   for (let start = 0; start < rows; ) {
     const end = Math.min(start + BATCH_ROWS, rows)
-    const step = rowsAtOnce(widthOf(view.rows(start, end - start)))
+    const above = start === 0 ? 0 : 1
+    const packed = view.pack(start - above, end - start + above)
+    const step = rowsAtOnce(widthOf(packed))
+    const isSplit = step < end - start
     for (; start < end; start += step) {
+      const drawn = isSplit ? view.draw(start, Math.min(step, end - start)) : view.drawPacked(packed, above)
       let text = ''
-      for (const { commit, cells } of textLines(view.draw(start, Math.min(step, end - start)))) {
+      for (const { commit, cells } of textLines(drawn)) {
         text += bits === 0 ? plainText(cells) : coloredText(cells, bits)
         if (commit !== undefined) text += `  ${graph.hashOf(commit)!.slice(0, SHORT_HASH)}`
         const names = commit === undefined ? undefined : labels.get(commit)

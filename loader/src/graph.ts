@@ -444,9 +444,17 @@ export class View {
    * If it throws `TooLarge`, the view still works, so you can ask for fewer rows.
    */
   rows(start: number, count: number): Int32Array {
+    return this.pack(start, count).slice()
+  }
+
+  /**
+   * The same rows in place. The next call on the view can overwrite or detach them.
+   * @internal
+   */
+  pack(start: number, count: number): Int32Array {
     this.#assertRows(start, count)
     const words = this.#packRows(start, count)
-    return this.#packed.values.slice(0, words)
+    return this.#packed.values.subarray(0, words)
   }
 
   /**
@@ -457,12 +465,19 @@ export class View {
   draw(start: number, count: number): Int32Array {
     this.#assertRows(start, count)
     const above = start > 0 && count > 0 ? 1 : 0
-    const words = this.#packRows(start - above, count + above)
+    return this.drawPacked(this.pack(start - above, count + above), above)
+  }
+
+  /**
+   * The text drawing of rows that `pack` just returned. With `above` at 1 it leaves out the line of the first row.
+   * @internal
+   */
+  drawPacked(packed: Int32Array, above: 0 | 1): Int32Array {
     const length = this.#engine.callSized(
       'bg_draw_cells',
       { output: this.#cells, scratch: this.#scratch, need: this.#need },
-      this.#packed,
-      BigInt(words),
+      { ptr: packed.byteOffset, length: packed.length },
+      BigInt(packed.length),
       this.#scratch,
       this.#cells,
       this.#need,

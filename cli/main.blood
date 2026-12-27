@@ -129,12 +129,16 @@ priv fn draw_graph(
     let start: u64 = 0
     while start < rows {
         let end = std.num.min(start + BATCH_ROWS, rows)
-        let batch_words = pack_rows(graph, start, end - start, mut canvas)?
-        let step = rows_at_once(width_of(canvas.packed[..batch_words])?)
+        let above: u64 = if start == 0 { 0 } else { 1 }
+        let words = pack_rows(graph, start - above, end - start + above, mut canvas)?
+        let step = rows_at_once(width_of(canvas.packed[..words])?)
+        let is_split = step < end - start
         while start < end {
             let count = std.num.min(step, end - start)
-            let above: u64 = if start == 0 { 0 } else { 1 }
-            let words = pack_rows(graph, start - above, count + above, mut canvas)?
+            if is_split {
+                above = if start == 0 { 0 } else { 1 }
+                words = pack_rows(graph, start - above, count + above, mut canvas)?
+            }
             let length = draw_packed(words, mut canvas)?
             text.clear()
             write_lines(graph, labels, canvas.cells[..length], above, mut text)?
