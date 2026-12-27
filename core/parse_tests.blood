@@ -163,6 +163,35 @@ test "parse_chunk rejects a malformed hash" {
     assert_bad_line("commit\n", 1)
 }
 
+priv fn assert_each_digit(hash: str) {
+    let digits = hash.len()
+    for at in 0..digits {
+        for value in 0..256 {
+            let hex: [u8; 64] = [0; 64]
+            for i in 0..digits {
+                hex[i] = hash.byte(i)
+            }
+            let char = value.to_u8()
+            hex[at] = char
+            let raw = EMPTY_HASH
+            let width = decode_hash(hex[..digits], mut raw)
+            let digit = (char >= '0' && char <= '9') || (char >= 'a' && char <= 'f')
+            assert width == (if digit { digits / 2 } else { 0 })
+            if digit {
+                for i in 0..digits / 2 {
+                    assert hex_digit(raw[i] / 16) == hex[2 * i]
+                    assert hex_digit(raw[i] % 16) == hex[2 * i + 1]
+                }
+            }
+        }
+    }
+}
+
+test "decode_hash takes only lowercase hex digits, at each place of a hash" {
+    assert_each_digit(D)
+    assert_each_digit(B64)
+}
+
 test "parse_chunk rejects a hash of another length than the first" {
     assert_bad_line("$A 2\n$A64 1\n", 2)
     assert_bad_line("$A 2 $A64\n", 1)

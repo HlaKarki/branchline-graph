@@ -276,29 +276,41 @@ priv fn decode_hash(hex: [u8], mut raw: [u8]) -> u64 {
         return 0
     }
     let width = hex.len() / 2
-    for i in 0..width {
-        let high = hex_value(hex[2 * i])
-        let low = hex_value(hex[2 * i + 1])
-        if high > 15 || low > 15 {
-            return 0
-        }
-        raw[i] = high * 16 + low
-    }
-    width
+    // Each call decodes 16 bytes, so the two calls overlap in a hash of 20 bytes.
+    let start_ok = decode_digits(hex, 0, mut raw)
+    let end_ok = decode_digits(hex, width - 16, mut raw)
+    if start_ok && end_ok { width } else { 0 }
+}
+
+priv const PAIRS_TO_START: [u8; 16] = [0, 2, 4, 6, 8, 10, 12, 14, 255, 255, 255, 255, 255, 255, 255, 255]
+priv const PAIRS_TO_END: [u8; 16] = [255, 255, 255, 255, 255, 255, 255, 255, 0, 2, 4, 6, 8, 10, 12, 14]
+
+priv fn decode_digits(hex: [u8], at: u64, mut raw: [u8]) -> bool {
+    let left = hex_values(std.simd.u8x16.load(hex, 2 * at))
+    let right = hex_values(std.simd.u8x16.load(hex, 2 * at + 16))
+    let bytes = std.simd.u8x16.swizzle(join_pairs(left), std.simd.u8x16.from_array(PAIRS_TO_START))
+        | std.simd.u8x16.swizzle(join_pairs(right), std.simd.u8x16.from_array(PAIRS_TO_END))
+    std.simd.u8x16.store(bytes, mut raw, at)
+    (std.simd.u8x16.max(left, right) <= std.simd.u8x16.splat(15)).all()
+}
+
+priv fn join_pairs(values: simd<u8, 16>) -> simd<u8, 16> {
+    let four: simd<u8, 16> = std.simd.u8x16.splat(4)
+    (values << four) | std.simd.u8x16.alignr(values, values, 1)
+}
+
+/// The value of each digit, or 255 where the character is not a lowercase hex digit.
+priv fn hex_values(chars: simd<u8, 16>) -> simd<u8, 16> {
+    let number = std.simd.u8x16.wrapping_sub(chars, std.simd.u8x16.splat('0'))
+    let letter = std.simd.u8x16.wrapping_sub(chars, std.simd.u8x16.splat('a'))
+    let letter_value = std.simd.u8x16.wrapping_add(letter, std.simd.u8x16.splat(10))
+    let is_letter = letter <= std.simd.u8x16.splat(5)
+    let other = std.simd.u8x16.select(is_letter, letter_value, std.simd.u8x16.splat(255))
+    std.simd.u8x16.select(number <= std.simd.u8x16.splat(9), number, other)
 }
 
 priv fn is_hash_length(digits: u64) -> bool {
     digits == 40 || digits == 64
-}
-
-priv fn hex_value(char: u8) -> u8 {
-    if char >= '0' && char <= '9' {
-        char - '0'
-    } else if char >= 'a' && char <= 'f' {
-        char - 'a' + 10
-    } else {
-        255
-    }
 }
 
 priv fn hex_digit(value: u8) -> u8 {
