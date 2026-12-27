@@ -25,7 +25,7 @@ export interface SizedArrays {
 }
 
 /** Raise this and `bg_abi` together when the loader could misread, or lack a function in, an older graph.wasm. */
-export const ABI_VERSION = 1
+export const ABI_VERSION = 2
 
 export const BAD_INPUT = -1
 const TOO_SMALL = -3

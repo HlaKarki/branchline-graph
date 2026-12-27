@@ -52,6 +52,7 @@ pub fn parse_refs(
     refs: [u8],
     mut st: [u64],
     keys: [u8],
+    seed: u64,
     table: [u32],
     node_of_hash: [i32],
     mut ref_entries: [u32]
@@ -72,7 +73,7 @@ pub fn parse_refs(
             let start = skip_spaces(line, hash_end)
             let name = line[start..]
             let kind = classify(name)
-            let row = find_row(line[..hash_end], st, keys, table, node_of_hash)
+            let row = find_row(line[..hash_end], st, keys, seed, table, node_of_hash)
             if row == BAD_INPUT || kind.prefix == name.len() || field_end(name, 0) != name.len() {
                 st[ST_LINES] = line_number
                 return BAD_INPUT
@@ -198,7 +199,7 @@ priv fn name_of(refs: [u8], ref_entries: [u32], entry: u64) -> [u8] {
 }
 
 /// The row of a hash, `BAD_INPUT` when it is malformed, or `OUT_OF_RANGE` when its commit is not loaded.
-priv fn find_row(hex: [u8], st: [u64], keys: [u8], table: [u32], node_of_hash: [i32]) -> i64 {
+priv fn find_row(hex: [u8], st: [u64], keys: [u8], seed: u64, table: [u32], node_of_hash: [i32]) -> i64 {
     let raw: [u8; 32] = [0; 32]
     let width = decode_hash(hex, mut raw)
     if width == 0 || (st[ST_HASH_BYTES] != 0 && width != st[ST_HASH_BYTES]) {
@@ -208,7 +209,7 @@ priv fn find_row(hex: [u8], st: [u64], keys: [u8], table: [u32], node_of_hash: [
     if st[ST_HASHES] == 0 {
         return OUT_OF_RANGE
     }
-    let slot = find_slot(raw[..width], keys, table)
+    let slot = find_slot(raw[..width], keys, seed, table)
     if slot == table.len() || table[slot] == 0 || table[slot].to_u64() > node_of_hash.len() {
         return OUT_OF_RANGE
     }

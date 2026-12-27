@@ -11,7 +11,7 @@ priv fn parse_refs_checked(
     node_of_hash: [i32],
     mut ref_entries: [u32]
 ) -> i64 {
-    parse_refs(refs, mut st, keys, table, node_of_hash, mut ref_entries)
+    parse_refs(refs, mut st, keys, SEED, table, node_of_hash, mut ref_entries)
 }
 
 @budget(max_heap_allocs: 0)

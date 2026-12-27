@@ -8,10 +8,13 @@ priv const ST_LINES: u64 = 3
 priv const ST_HASH_BYTES: u64 = 4
 
 /// The last line counts as complete with or without a line end, so cut a chunk only after a line end.
+/// `seed` places the hashes in `table`, so every function that reads one table needs the same seed.
+/// Pick it at random for each graph, or a made-up repository can put all its hashes in one place and make this slow.
 pub fn parse_chunk(
     bytes: [u8],
     mut st: [u64],
     mut keys: [u8],
+    seed: u64,
     mut table: [u32],
     mut node_of_hash: [i32],
     mut hash_of_row: [u32],
@@ -40,6 +43,7 @@ pub fn parse_chunk(
                 bytes[at..end],
                 mut st,
                 mut keys,
+                seed,
                 mut table,
                 mut node_of_hash,
                 mut hash_of_row,
@@ -56,7 +60,7 @@ pub fn parse_chunk(
     (st[ST_COMMITS] - first_row).to_i64()
 }
 
-pub fn rehash(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
+pub fn rehash(keys: [u8], st: [u64], seed: u64, mut table: [u32]) -> i64 {
     if st.len() < ST_LEN || !is_power_of_two(table.len()) {
         return TOO_SMALL
     }
@@ -68,7 +72,7 @@ pub fn rehash(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
     fill(mut table, 0)
     let mask = table.len() - 1
     for id in 0..count {
-        let slot = first_slot(keys[id * width..(id + 1) * width], mask)
+        let slot = first_slot(keys[id * width..(id + 1) * width], seed, mask)
         while table[slot] != 0 {
             slot = (slot + 1) & mask
         }
@@ -77,7 +81,7 @@ pub fn rehash(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
     0
 }
 
-pub fn find_hash(hex: [u8], st: [u64], keys: [u8], table: [u32]) -> i64 {
+pub fn find_hash(hex: [u8], st: [u64], keys: [u8], seed: u64, table: [u32]) -> i64 {
     if st.len() < ST_LEN || !is_power_of_two(table.len()) {
         return TOO_SMALL
     }
@@ -86,7 +90,7 @@ pub fn find_hash(hex: [u8], st: [u64], keys: [u8], table: [u32]) -> i64 {
     if width == 0 || width != st[ST_HASH_BYTES] {
         return -1
     }
-    let slot = find_slot(raw[..width], keys, table)
+    let slot = find_slot(raw[..width], keys, seed, table)
     if slot == table.len() {
         return -1
     }
@@ -117,6 +121,7 @@ priv fn parse_record(
     line: [u8],
     mut st: [u64],
     mut keys: [u8],
+    seed: u64,
     mut table: [u32],
     mut node_of_hash: [i32],
     mut hash_of_row: [u32],
@@ -142,7 +147,7 @@ priv fn parse_record(
     if row >= hash_of_row.len() || row >= time.len() || row + 1 >= parent_start.len() {
         return TOO_SMALL
     }
-    let own_id = intern(raw[..width], mut st, mut keys, mut table, mut node_of_hash)
+    let own_id = intern(raw[..width], mut st, mut keys, seed, mut table, mut node_of_hash)
     if own_id < 0 {
         return own_id
     }
@@ -159,7 +164,7 @@ priv fn parse_record(
         if decode_hash(line[at..end], mut raw) != width {
             return BAD_INPUT
         }
-        let parent = intern(raw[..width], mut st, mut keys, mut table, mut node_of_hash)
+        let parent = intern(raw[..width], mut st, mut keys, seed, mut table, mut node_of_hash)
         if parent < 0 {
             return parent
         }
@@ -182,10 +187,11 @@ priv fn intern(
     raw: [u8],
     mut st: [u64],
     mut keys: [u8],
+    seed: u64,
     mut table: [u32],
     mut node_of_hash: [i32]
 ) -> i64 {
-    let slot = find_slot(raw, keys, table)
+    let slot = find_slot(raw, keys, seed, table)
     if slot == table.len() {
         return TOO_SMALL
     }
@@ -207,9 +213,9 @@ priv fn intern(
     id.to_i64()
 }
 
-priv fn find_slot(raw: [u8], keys: [u8], table: [u32]) -> u64 {
+priv fn find_slot(raw: [u8], keys: [u8], seed: u64, table: [u32]) -> u64 {
     let mask = table.len() - 1
-    let slot = first_slot(raw, mask)
+    let slot = first_slot(raw, seed, mask)
     for _ in 0..table.len() {
         let entry = table[slot].to_u64()
         if entry == 0 || holds_key(keys, entry - 1, raw) {
@@ -233,18 +239,23 @@ priv fn holds_key(keys: [u8], id: u64, raw: [u8]) -> bool {
     true
 }
 
-priv fn first_slot(raw: [u8], mask: u64) -> u64 {
+priv fn first_slot(raw: [u8], seed: u64, mask: u64) -> u64 {
     // Made-up hashes can share most of their bytes, so every byte must move the slot.
-    let mixed: u64 = 0
+    let mixed = seed
     for i in 0..raw.len() / 4 {
         let word: u64 = 0
         for j in 0..4 {
             word = word * 256 + raw[4 * i + j].to_u64()
         }
-        mixed = (mixed ^ word).wrapping_mul(0x9E3779B97F4A7C15)
-        mixed = mixed ^ (mixed >> 32)
+        mixed = mix(mixed ^ word)
     }
-    mixed & mask
+    // One round leaves some evenly spaced last words side by side, so they get a second one.
+    mix(mixed) & mask
+}
+
+priv fn mix(value: u64) -> u64 {
+    let product = value.wrapping_mul(0x9E3779B97F4A7C15)
+    product ^ (product >> 32)
 }
 
 priv fn decode_hash(hex: [u8], mut raw: [u8]) -> u64 {

@@ -64,6 +64,7 @@ test "refs give a small history its lanes, heads and colour numbers" {
         widen(HISTORY),
         mut st,
         mut keys,
+        7,
         mut table,
         mut node_of_hash,
         mut hash_of_row,
@@ -86,7 +87,7 @@ test "refs give a small history its lanes, heads and colour numbers" {
 
     let refs = widen(REFS)
     let ref_entries: [u32; 30] = [99; 30]
-    assert core.parse_refs(refs, mut st, keys, table, node_of_hash, mut ref_entries) == 5
+    assert core.parse_refs(refs, mut st, keys, 7, table, node_of_hash, mut ref_entries) == 5
     let sorted: [u32; 8] = [99; 8]
     let scratch: [u32; 5] = [99; 5]
     let need: [u64; 2] = [99, 99]

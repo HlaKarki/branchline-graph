@@ -317,6 +317,71 @@ describe('input that fills the arrays the most', () => {
   })
 })
 
+describe('the seed of the hash table', () => {
+  const LARGEST = 2n ** 64n - 1n
+
+  /** The seed that each kind of call got while `run` ran. */
+  function seedsIn(run: () => void): Map<string, Set<unknown>> {
+    const seeds = new Map<string, Set<unknown>>()
+    const place: Record<string, number> = { bg_parse_chunk: 3, bg_rehash: 2, bg_find_hash: 3, bg_parse_refs: 3 }
+    const spy = spyOn(Engine.prototype, 'call')
+    try {
+      run()
+      for (const [name, ...args] of spy.mock.calls) {
+        if (name in place) seeds.set(name, (seeds.get(name) ?? new Set()).add(args[place[name]!]))
+      }
+    } finally {
+      spy.mockRestore()
+    }
+    return seeds
+  }
+
+  const useAll = (options = {}) => () => {
+    load(MERGE, `${hash('a')} refs/heads/main\n`, options).indexOf(hash('b'))
+  }
+
+  test('is one random number for all the calls of a graph', () => {
+    const [first, second] = [seedsIn(useAll()), seedsIn(useAll())]
+    expect(first.size).toBe(4)
+    const drawn = [first, second].map((seeds) => new Set([...seeds.values()].flatMap((values) => [...values])))
+    for (const seeds of drawn) expect(seeds.size).toBe(1)
+    expect(drawn[0]).not.toEqual(drawn[1]!)
+  })
+
+  test('is hashSeed when the caller gives one', () => {
+    for (const hashSeed of [0n, 5n, LARGEST]) {
+      for (const seeds of seedsIn(useAll({ hashSeed })).values()) expect(seeds).toEqual(new Set([hashSeed]))
+    }
+  })
+
+  test('changes nothing that a caller can see', () => {
+    const log = MERGE + chain(3000).join('')
+    const refs = `${hash('b')} refs/heads/side\n${counterHash(1)} refs/heads/main\n${counterHash(9)} refs/tags/v1\n`
+    const seen = (hashSeed?: bigint) => {
+      const graph = load(log, refs, { hashSeed })
+      const view = graph.view()
+      const hidden = view.rows(0, view.rowCount)
+      const width = view.recommendedWidth
+      view.setLongLinesHidden(false)
+      const hashes = Array.from({ length: graph.commitCount }, (_, row) => graph.hashOf(row)!)
+      const rows = hashes.map((text) => graph.indexOf(text))
+      return { hidden, width, shown: view.rows(0, view.rowCount), hashes, rows, absent: graph.indexOf(hash('9')) }
+    }
+    const want = seen(0n)
+    expect(want.hashes).toHaveLength(3006)
+    expect(want.rows).toEqual([...want.rows.keys()])
+    for (const seed of [1n, 2n ** 63n, LARGEST, undefined]) expect(seen(seed)).toEqual(want)
+  })
+
+  test('is refused when it does not fit in 64 bits', () => {
+    for (const hashSeed of [-1n, LARGEST + 1n]) {
+      const error = errorOf(() => Graph.begin(0, { wasm, hashSeed }))
+      expect(error.code).toBe('OutOfRange')
+      expect(error.message).toBe(`hashSeed must be from 0 to ${LARGEST}, not ${hashSeed}.`)
+    }
+  })
+})
+
 describe('indexOf and hashOf', () => {
   test('indexOf gives undefined for a hash that is not a loaded commit', () => {
     const graph = load(widen('a 2 b c\nb 1\n'))

@@ -9,6 +9,11 @@ export interface BeginOptions {
   wasm?: WebAssembly.Module | BufferSource
   /** The most memory the graph can take, 2 GiB by default. */
   maxBytes?: number
+  /**
+   * A number of 64 bits that places the hashes in a hash table. It changes no result.
+   * Leave it out, because the random one it gets by default stops a made-up repository from making the load slow.
+   */
+  hashSeed?: bigint
 }
 
 /** Rows `start` up to `end`, without `end`. */
@@ -24,6 +29,7 @@ type EdgeList = readonly [rows: bigint, start: ArrayPart, node: ArrayPart, kind:
 interface GraphArrays {
   readonly st: ArrayPart
   readonly keys: ArrayPart
+  readonly hashSeed: bigint
   readonly table: ArrayPart
   readonly nodeOfHash: WasmArray<Int32Array>
   readonly hashOfRow: WasmArray<Uint32Array>
@@ -35,6 +41,7 @@ interface GraphArrays {
 }
 
 const DEFAULT_MAX_BYTES = 2 * 1024 ** 3
+const LARGEST_SEED = 2n ** 64n - 1n
 
 const ST_LENGTH = 8
 const ST_COMMITS = 0
@@ -77,14 +84,17 @@ export class Graph {
 
   /** Starts a graph. `root` is a number for the repository, and this version accepts it but does not use it. */
   static begin(root = 0, options: BeginOptions = {}): GraphLoader {
-    const { maxBytes = DEFAULT_MAX_BYTES } = options
+    const { maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed() } = options
     if (!isCount(root)) {
       throw new EngineError('OutOfRange', `The repository number must be 0 or a positive integer, not ${root}.`)
     }
     if (!(maxBytes >= 0)) {
       throw new EngineError('OutOfRange', `maxBytes must be 0 or more, not ${maxBytes}.`)
     }
-    return new GraphLoader(Engine.create(options.wasm ?? packagedWasm(), maxBytes))
+    if (hashSeed < 0n || hashSeed > LARGEST_SEED) {
+      throw new EngineError('OutOfRange', `hashSeed must be from 0 to ${LARGEST_SEED}, not ${hashSeed}.`)
+    }
+    return new GraphLoader(Engine.create(options.wasm ?? packagedWasm(), maxBytes), hashSeed)
   }
 
   /** The commit number of a full lowercase hash, or undefined for any other string and for a commit that is not loaded. */
@@ -92,8 +102,8 @@ export class Graph {
     this.#engine.assertLive()
     if (!HASH.test(hash)) return undefined
     this.#hashText.values.set(Uint8Array.from(hash, (char) => char.charCodeAt(0)))
-    const { st, keys, table, nodeOfHash } = this.#arrays
-    const id = this.#engine.call('bg_find_hash', this.#hashText.first(hash.length), st, keys, table)
+    const { st, keys, hashSeed, table, nodeOfHash } = this.#arrays
+    const id = this.#engine.call('bg_find_hash', this.#hashText.first(hash.length), st, keys, hashSeed, table)
     if (id === BAD_INPUT) return undefined
     const row = nodeOfHash.values[this.#engine.orFail('bg_find_hash', id)]
     return row !== undefined && row >= 0 ? row : undefined
@@ -124,6 +134,7 @@ export class Graph {
 /** Takes the output of `git log` and builds a graph from it. Any error it throws ends the loader. */
 export class GraphLoader {
   readonly #engine: Engine
+  readonly #hashSeed: bigint
   readonly #st: WasmArray<BigUint64Array>
   readonly #keys: WasmArray<Uint8Array>
   readonly #table: WasmArray<Uint32Array>
@@ -137,8 +148,9 @@ export class GraphLoader {
   #finished = false
 
   /** @internal */
-  constructor(engine: Engine) {
+  constructor(engine: Engine, hashSeed: bigint) {
     this.#engine = engine
+    this.#hashSeed = hashSeed
     this.#st = new WasmArray(engine, BigUint64Array, ST_LENGTH)
     this.#st.values.fill(0n)
     this.#keys = new WasmArray(engine, Uint8Array)
@@ -211,6 +223,7 @@ export class GraphLoader {
       this.#input.first(length),
       this.#st,
       this.#keys,
+      this.#hashSeed,
       this.#table,
       this.#nodeOfHash,
       this.#hashOfRow,
@@ -243,7 +256,7 @@ export class GraphLoader {
     while (slots < 2 * (hashes + added)) slots *= 2
     if (slots === this.#table.length) return
     this.#table.reserve(slots)
-    this.#engine.callOrFail('bg_rehash', this.#keys, this.#st, this.#table)
+    this.#engine.callOrFail('bg_rehash', this.#keys, this.#st, this.#hashSeed, this.#table)
   }
 
   #build(refs: Uint8Array): Graph {
@@ -253,6 +266,7 @@ export class GraphLoader {
     return new Graph(this.#engine, commits, {
       st: this.#st,
       keys: this.#keys,
+      hashSeed: this.#hashSeed,
       table: this.#table,
       nodeOfHash: this.#nodeOfHash,
       hashOfRow: this.#hashOfRow,
@@ -326,7 +340,16 @@ export class GraphLoader {
   }
 
   #parseRefs(names: ArrayPart, refEntries: ArrayPart): number {
-    const kept = this.#engine.call('bg_parse_refs', names, this.#st, this.#keys, this.#table, this.#nodeOfHash, refEntries)
+    const kept = this.#engine.call(
+      'bg_parse_refs',
+      names,
+      this.#st,
+      this.#keys,
+      this.#hashSeed,
+      this.#table,
+      this.#nodeOfHash,
+      refEntries,
+    )
     if (kept === BAD_INPUT) {
       const line = this.#count(ST_LINES)
       throw new EngineError('BadRef', `Line ${line} of the refs is not a ref. Expected: <hash> <full ref name>`, { line })
@@ -448,6 +471,10 @@ export class View {
       if (this.#engine.isLive) for (const array of [widths, scratch]) array.free()
     }
   }
+}
+
+function randomSeed(): bigint {
+  return crypto.getRandomValues(new BigUint64Array(1))[0]!
 }
 
 function isCount(value: number): boolean {

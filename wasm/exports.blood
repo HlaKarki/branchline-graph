@@ -2,7 +2,7 @@ namespace wasm
 
 @export("bg_abi")
 pub fn bg_abi() -> u32 {
-    1
+    2
 }
 
 @export("bg_fill")
@@ -15,6 +15,7 @@ pub fn bg_parse_chunk(
     bytes: [u8],
     mut st: [u64],
     mut keys: [u8],
+    seed: u64,
     mut table: [u32],
     mut node_of_hash: [i32],
     mut hash_of_row: [u32],
@@ -26,6 +27,7 @@ pub fn bg_parse_chunk(
         bytes,
         mut st,
         mut keys,
+        seed,
         mut table,
         mut node_of_hash,
         mut hash_of_row,
@@ -36,13 +38,13 @@ pub fn bg_parse_chunk(
 }
 
 @export("bg_rehash")
-pub fn bg_rehash(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
-    core.rehash(keys, st, mut table)
+pub fn bg_rehash(keys: [u8], st: [u64], seed: u64, mut table: [u32]) -> i64 {
+    core.rehash(keys, st, seed, mut table)
 }
 
 @export("bg_find_hash")
-pub fn bg_find_hash(hex: [u8], st: [u64], keys: [u8], table: [u32]) -> i64 {
-    core.find_hash(hex, st, keys, table)
+pub fn bg_find_hash(hex: [u8], st: [u64], keys: [u8], seed: u64, table: [u32]) -> i64 {
+    core.find_hash(hex, st, keys, seed, table)
 }
 
 @export("bg_write_hash")
@@ -118,11 +120,12 @@ pub fn bg_parse_refs(
     refs: [u8],
     mut st: [u64],
     keys: [u8],
+    seed: u64,
     table: [u32],
     node_of_hash: [i32],
     mut ref_entries: [u32]
 ) -> i64 {
-    core.parse_refs(refs, mut st, keys, table, node_of_hash, mut ref_entries)
+    core.parse_refs(refs, mut st, keys, seed, table, node_of_hash, mut ref_entries)
 }
 
 @export("bg_order_heads")
