@@ -34,7 +34,9 @@ const MAX_WASM_BYTES = 2 ** 32 - 1
 function compile(wasm: WasmSource): WebAssembly.Module {
   if (typeName(wasm) === 'WebAssembly.Module') return wasm
   try {
-    return new WebAssembly.Module(wasm as BufferSource)
+    // Node refuses a DataView here, so every view goes in as a Uint8Array of the same bytes.
+    const bytes = ArrayBuffer.isView(wasm) ? new Uint8Array(wasm.buffer, wasm.byteOffset, wasm.byteLength) : wasm
+    return new WebAssembly.Module(bytes as BufferSource)
   } catch (cause) {
     const message = 'Cannot start graph.wasm. The wasm option takes the bytes of the file or its compiled module.'
     throw new EngineError('EngineFailed', message, { cause })

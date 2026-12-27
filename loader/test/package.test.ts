@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import manifest from '../package.json' with { type: 'json' }
 import { Graph } from '../src/index.js'
@@ -151,6 +151,60 @@ test('begin takes the bytes of the wasm file', async () => {
   const wasm = await Bun.file(new URL('../graph.wasm', import.meta.url)).arrayBuffer()
   expect(Graph.begin(0, { wasm }).finish().commitCount).toBe(0)
 })
+
+// Bun compiles a DataView and Node refuses it, so both run the built package.
+test.each(['node', process.execPath])('begin takes the wasm file as each kind of buffer source in %s', (runtime) => {
+  const urlOf = (path: string): string => JSON.stringify(new URL(path, import.meta.url).href)
+  const script = `
+    import { readFileSync } from 'node:fs'
+    import { Graph } from ${urlOf('../dist/index.js')}
+    const file = readFileSync(new URL(${urlOf('../graph.wasm')}))
+    // An empty custom section at the end makes the length a multiple of 4, which a Uint32Array needs.
+    const padding = 8 - (file.length % 4)
+    const bytes = Uint8Array.from([...file, 0, padding - 2, ...new Array(padding - 2).fill(0)])
+    const { buffer, length } = bytes
+    const START = 16
+    const larger = new Uint8Array(length + 2 * START).fill(255)
+    larger.set(bytes, START)
+    const sources = {
+      'ArrayBuffer': buffer,
+      'Uint8Array': bytes,
+      'part Uint8Array': new Uint8Array(larger.buffer, START, length),
+      'DataView': new DataView(buffer),
+      'part DataView': new DataView(larger.buffer, START, length),
+      'Uint32Array': new Uint32Array(buffer),
+      'part Uint32Array': new Uint32Array(larger.buffer, START, length / 4),
+    }
+    for (const [name, wasm] of Object.entries(sources)) {
+      let result
+      try {
+        const loader = Graph.begin(0, { wasm })
+        loader.push(new TextEncoder().encode(${JSON.stringify(LOG)}))
+        result = loader.finish().commitCount
+      } catch (error) {
+        result = error.code
+      }
+      console.log(name, result)
+    }
+  `
+  const file = join(mkdtempSync(join(tmpdir(), 'branchline-graph-')), 'load.mjs')
+  writeFileSync(file, script)
+  try {
+    const run = Bun.spawnSync([runtime, file], LIMIT)
+    expect(run.stderr.toString()).toBe('')
+    expect(run.stdout.toString().trimEnd().split('\n')).toEqual([
+      'ArrayBuffer 1',
+      'Uint8Array 1',
+      'part Uint8Array 1',
+      'DataView 1',
+      'part DataView 1',
+      'Uint32Array 1',
+      'part Uint32Array 1',
+    ])
+  } finally {
+    rmSync(dirname(file), { recursive: true })
+  }
+}, 2 * TIME_LIMIT)
 
 test('a graph.wasm in the package that does not compile throws EngineFailed with the reason', () => {
   const error = errorOf(() => compileFile(new URL('../package.json', import.meta.url)))
