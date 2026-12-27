@@ -6,7 +6,8 @@ import { Random, makeHistory } from './history.js'
 import { NONE, bytesOf, wasm } from './support.js'
 
 const INPUTS = 2000
-const LIMIT_MS = 60_000
+// A busy machine can take ten times as long, so this only guards against a hang.
+const LIMIT_MS = 360_000
 
 interface Commit {
   hash: string

@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { Graph, unpackRows, type Row, type View } from '../src/index.js'
 import { EDGE_NOT_LOADED, ELEMENT_COLUMN, ELEMENT_INTS, ELEMENT_KIND, ROW_COUNT, ROW_INTS } from '../src/rows.js'
 import { textLines } from '../src/text.js'
 import { makeHistory } from './history.js'
-import { bytesOf, errorOf, wasm } from './support.js'
+import { TIME_LIMIT, bytesOf, errorOf, wasm } from './support.js'
+
+setDefaultTimeout(TIME_LIMIT)
 
 const SEEDS = 100
 const [UP, DOWN, LEFT, RIGHT] = [1, 2, 4, 8]

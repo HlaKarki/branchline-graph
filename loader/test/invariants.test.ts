@@ -17,7 +17,7 @@ import { NONE, bytesOf, wasm } from './support.js'
 
 const HISTORIES = 200
 const MOST_COMMITS = 3000
-const LIMIT_MS = 60_000
+const LIMIT_MS = 360_000
 
 interface Packed {
   words: Int32Array

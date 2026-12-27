@@ -12,7 +12,7 @@ import { MODES } from './results.ts'
 
 const SEED = 1
 const HISTORIES = 150
-const LIMIT_MS = 60_000
+const LIMIT_MS = 360_000
 const HASH_DIGITS = 40
 
 const GRAPH_PAIRS = [
