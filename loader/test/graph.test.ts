@@ -264,7 +264,10 @@ describe('bad input', () => {
     const error = errorOf(() => loader.push(bytesOf(MERGE.replace(' 3 ', ' three '))))
     expect(error.code).toBe('BadRecord')
     expect(error.line).toBe(4)
-    expect(error.message).toBe('Line 4 is not a commit record. Expected: <hash> <commit time> <parent hashes>')
+    expect(error.message).toBe(
+      'Line 4 is not a commit record, repeats a commit, or lists a commit below its parent. ' +
+        'Expected: <hash> <commit time> <parent hashes>, in the order of git log --date-order',
+    )
     expect(errorOf(() => loader.push(bytesOf('')))).toMatchObject({ code: 'EngineFailed' })
     expect(errorOf(() => loader.finish())).toMatchObject({ code: 'EngineFailed' })
   })

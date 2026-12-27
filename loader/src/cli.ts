@@ -12,12 +12,12 @@ interface DrawOptions {
   color: ColorMode
 }
 
-const LOG_LINE = "git log --all --date-order --format='%H %ct %P'"
+const LOG_FORMAT = "--date-order --no-show-signature --format='%H %ct %P'"
 // A tag can point at a tag object, and the graph knows only commits.
 const REFS_LINE =
   "git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)'"
 
-const HELP = `Usage: ${LOG_LINE} | branchline-graph draw
+const HELP = `Usage: git log --all ${LOG_FORMAT} | branchline-graph draw
 
 Draws the commit graph of a repository as text.
 
@@ -32,7 +32,7 @@ You can write the refs file with:
   ${REFS_LINE} > refs.txt
 `
 
-const NO_INPUT = "No input. Run: git log --date-order --format='%H %ct %P' | branchline-graph draw"
+const NO_INPUT = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw`
 const DRAW_FLAGS = 'draw accepts --refs <file>, --max-count <n>, --color auto|always|never.'
 
 const BATCH_ROWS = 512

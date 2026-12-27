@@ -29,7 +29,10 @@ export class BadRecord extends Error {
   readonly line: number
 
   constructor(line: number) {
-    super(`Line ${line} is not a commit record. Expected: <hash> <commit time> <parent hashes>`)
+    super(
+      `Line ${line} is not a commit record, repeats a commit, or lists a commit below its parent. ` +
+        'Expected: <hash> <commit time> <parent hashes>, in the order of git log --date-order',
+    )
     this.name = 'BadRecord'
     this.line = line
   }
@@ -205,10 +208,13 @@ function parseLines(store: Store, bytes: Uint8Array): void {
       rowOfHash[hash] = row
       hashOfRow[row] = hash
       const timeEnd = numberEnd(bytes, at)
-      if (timeEnd === -1) throw new BadRecord(line)
+      // Git prints no time for a commit with a missing or negative date, so any other field here has to be a parent.
+      if (timeEnd === -1) {
+        time[row] = 0
+        continue
+      }
       time[row] = readNumber(bytes, at, timeEnd)
       at = nextField(bytes, timeEnd)
-      if (at === timeEnd && !isLineOver(bytes, at)) throw new BadRecord(line)
     }
     parentStart[++row] = links
   }
@@ -288,18 +294,21 @@ function rehash(keys: Uint32Array, hashCount: number, words: number, seed: numbe
   return table
 }
 
-/** The end of the whole number at `at`, or -1 when there is none or it needs more than 64 bits. */
+/** The end of the field at `at` when it is a whole number, or -1. A field as long as a hash is not a number. */
 function numberEnd(bytes: Uint8Array, at: number): number {
   const first = bytes[at] === MINUS ? at + 1 : at
   let end = first
   while (bytes[end]! >= ZERO && bytes[end]! <= ZERO + 9) end++
-  if (end === first) return -1
-  if (end - first <= EXACT_DIGITS) return end
-  const value = BigInt(String.fromCharCode(...bytes.subarray(at, end)))
-  return BigInt.asIntN(64, value) === value ? end : -1
+  if (end === first || end - at === SHORT_HASH_DIGITS || end - at === LONG_HASH_DIGITS) return -1
+  return isLineOver(bytes, end) || nextField(bytes, end) !== end ? end : -1
 }
 
+/** 0 when the number needs more than 64 bits. */
 function readNumber(bytes: Uint8Array, at: number, end: number): number {
+  if (end - at > EXACT_DIGITS) {
+    const value = BigInt(new TextDecoder().decode(bytes.subarray(at, end)))
+    return BigInt.asIntN(64, value) === value ? Number(value) : 0
+  }
   const isNegative = bytes[at] === MINUS
   let total = 0
   for (let i = isNegative ? at + 1 : at; i < end; i++) total = total * 10 + bytes[i]! - ZERO

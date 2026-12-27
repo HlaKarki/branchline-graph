@@ -171,7 +171,10 @@ export class GraphLoader {
     this.#input = new WasmArray(engine, Uint8Array)
   }
 
-  /** Adds the next bytes of `git log --date-order --format='%H %ct %P'`, cut anywhere. A bad line throws `BadRecord`. */
+  /**
+   * Adds the next bytes of `git log --date-order --no-show-signature --format='%H %ct %P'`, cut anywhere.
+   * A line that it cannot use throws `BadRecord`.
+   */
   push(bytes: Uint8Array): void {
     this.#assertOpen()
     this.#stopOnError(() => {
@@ -242,7 +245,9 @@ export class GraphLoader {
     )
     if (added === BAD_INPUT) {
       const line = this.#count(ST_LINES)
-      const message = `Line ${line} is not a commit record. Expected: <hash> <commit time> <parent hashes>`
+      const message =
+        `Line ${line} is not a commit record, repeats a commit, or lists a commit below its parent. ` +
+        'Expected: <hash> <commit time> <parent hashes>, in the order of git log --date-order'
       throw new EngineError('BadRecord', message, { line })
     }
     this.#engine.orFail('bg_parse_chunk', added)

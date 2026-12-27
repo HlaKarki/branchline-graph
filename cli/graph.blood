@@ -129,8 +129,9 @@ pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
     )
     if result == core.BAD_INPUT {
         let line = g.st[core.ST_LINES]
-        let message = "Line $line is not a commit record. Expected: <hash> <commit time> <parent hashes>"
-        fail Failure { message, exit_code: 1 }
+        let causes = "is not a commit record, repeats a commit, or lists a commit below its parent."
+        let expected = "<hash> <commit time> <parent hashes>, in the order of git log --date-order"
+        fail Failure { message: "Line $line $causes Expected: $expected", exit_code: 1 }
     }
     let _ = count_of(result, "parse_chunk")?
 }

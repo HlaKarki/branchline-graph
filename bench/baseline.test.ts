@@ -150,6 +150,7 @@ test('the engine parses a whole input in one call, and a streamed one piece by p
 
 const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map((digit) => digit.repeat(HASH_DIGITS))
 const LONG = 'd'.repeat(64)
+const DIGITS = '1234567890'.repeat(HASH_DIGITS / 10)
 
 test.each([
   ['missing parents in another order than the one they were first seen in', `${A} 1 ${C}\n${B} 1 ${E} ${D} ${C}\n`],
@@ -160,36 +161,50 @@ test.each([
   ['64 digits', `${LONG} 1\n`],
   ['the largest time', `${A} 9223372036854775807\n`],
   ['no commits', ''],
+  ['no time', `${A} 1\n${B}\n${C} \r\n`],
+  ['two parents and no time', `${A}  ${C} ${B}\n${C} ${B}\n${B}\n`],
+  ['a parent of only digits and no time', `${A}  ${DIGITS} ${B}\n${DIGITS}\n`],
+  ['a parent that starts with digits and no time', `${A}  12${'c'.repeat(HASH_DIGITS - 2)}\n`],
+  ['a time that is too long', `${A} 1\n${B} 99999999999999999999 ${C}\n${C} -9223372036854775809\n`],
 ])('takes what the engine takes: %s', (_, text) => {
   const wanted = engineResult(bytesOf(text))
   for (const pieceBytes of PIECE_SIZES) expect(baselineResult(bytesOf(text), pieceBytes)).toEqual(wanted)
+})
+
+test('reads a time that is missing or too long as 0', () => {
+  const times = ['1700000000', '-5', '', '99999999999999999999', '-9223372036854775809', '9223372036854775807', DIGITS]
+  const log = times.map((time, row) => `${row}${'e'.repeat(HASH_DIGITS - 1)} ${time}\n`).join('')
+  const { count, time } = parse(bytesOf(log), SEED)
+  expect([...time.subarray(0, count)]).toEqual([1700000000, -5, 0, 0, 0, 2 ** 63, 0])
 })
 
 test.each([
   ['a short hash', `${A} 1\nabc 1\n`],
   ['a capital letter', `${A} 1\n${'B'.repeat(HASH_DIGITS)} 1\n`],
   ['a byte above 127', `${A} 1\n${'b'.repeat(HASH_DIGITS - 2)}é 1\n`],
-  ['no time', `${A} 1\n${B}\n`],
   ['a time that is not a number', `${A} 1\n${B} 1x\n`],
   ['a time of only a minus', `${A} 1\n${B} -\n`],
-  ['a time that is too long', `${A} 1\n${B} 99999999999999999999\n`],
+  ['a time as long as a hash with a minus', `${A} 1\n${B} -${DIGITS.slice(1)}\n`],
+  ['a time as long as a hash of the other size', `${A} 1\n${B} ${'1'.repeat(64)}\n${C} 1\n`],
   ['a commit given twice', `${A} 1\n\n${A} 1\n`],
   ['a parent above its child', `${A} 1\n${B} 1 ${A}\n`],
   ['a commit that is its own parent', `${A} 1\n${B} 1 ${B}\n`],
   ['a parent of another size', `${A} 1\n${B} 1 ${LONG}\n`],
   ['a commit of another size', `${A} 1\n${LONG} 1\n`],
   ['a bad second parent', `${A} 1\n${B} 1 ${C} x\n`],
-])('refuses what the engine refuses, on the same line: %s', (_, text) => {
-  const lineOf = (load: typeof loadBaseline, pieceBytes: number): unknown => {
+])('refuses what the engine refuses, on the same line and in the same words: %s', (_, text) => {
+  const errorOf = (load: typeof loadBaseline, pieceBytes: number): unknown => {
     try {
       load(bytesOf(text), SEED, pieceBytes)
     } catch (error) {
-      if (error instanceof BadRecord || (error instanceof EngineError && error.code === 'BadRecord')) return error.line
+      if (error instanceof BadRecord || (error instanceof EngineError && error.code === 'BadRecord')) {
+        return { line: error.line, message: error.message }
+      }
       throw error
     }
     return 'no error'
   }
-  const wanted = lineOf(loadWasm, 0)
-  expect(wanted).toBeNumber()
-  for (const pieceBytes of PIECE_SIZES) expect(lineOf(loadBaseline, pieceBytes)).toBe(wanted)
+  const wanted = errorOf(loadWasm, 0)
+  expect(wanted).toEqual({ line: expect.any(Number), message: expect.any(String) })
+  for (const pieceBytes of PIECE_SIZES) expect(errorOf(loadBaseline, pieceBytes)).toEqual(wanted)
 })

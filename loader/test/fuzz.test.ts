@@ -26,8 +26,11 @@ function fieldsOf(bytes: Uint8Array): (string[] | undefined)[] {
   return lines.map((line) => line.replace(/[ \r]+$/, '')).map((line) => (line === '' ? undefined : line.split(/ +/)))
 }
 
-function isTime(text: string | undefined): boolean {
-  return text !== undefined && TIME.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text)
+/** Git leaves the time out for a commit with no date, so the first parent can come right after the hash. */
+function splitTime(fields: string[]): { time: string | undefined; parents: string[] } {
+  const [first] = fields
+  if (first === undefined || first.length === 40 || first.length === 64) return { time: undefined, parents: fields }
+  return { time: first, parents: fields.slice(1) }
 }
 
 /** What a log and its refs must end in, worked out apart from the core. */
@@ -37,12 +40,14 @@ function expectedOf(log: Uint8Array, refs: Uint8Array): Outcome {
   let digits: number | undefined
   for (const [i, fields] of fieldsOf(log).entries()) {
     if (!fields) continue
-    const [hash = '', time, ...parents] = fields
+    const [hash = '', ...others] = fields
+    const { time, parents } = splitTime(others)
+    const isTime = time === undefined || TIME.test(time)
     digits ??= hash.length
     const isHash = (text: string) => HASH.test(text) && text.length === digits
     const isKnown = above.has(hash)
     above.add(hash)
-    if (!isHash(hash) || isKnown || !isTime(time) || !parents.every((parent) => isHash(parent) && !above.has(parent))) {
+    if (!isHash(hash) || isKnown || !isTime || !parents.every((parent) => isHash(parent) && !above.has(parent))) {
       return { code: 'BadRecord', line: i + 1 }
     }
     commits.push({ hash, parents })
@@ -143,7 +148,7 @@ function randomFields(random: Random): Uint8Array {
   const hashes = Array.from({ length: 30 }, () => random.hash(digits))
   const lines = Array.from({ length: random.below(8) }, () => {
     const parents = Array.from({ length: random.below(4) }, () => random.pick(hashes))
-    const time = random.pick(['0', '-5', '1700000000', '9223372036854775807', '9223372036854775808', '1.5'])
+    const time = random.pick(['', '0', '-5', '1700000000', '9223372036854775807', '9223372036854775808', '1.5'])
     return [random.pick(hashes), random.below(4) === 0 ? time : '7', ...parents].join(random.pick([' ', '  ']))
   })
   return bytesOf(lines.join(random.pick(['\n', '\r\n', '\n\n'])))
@@ -282,7 +287,11 @@ describe('a log with', () => {
     ['a NUL byte on its own line', `${a} 2\n\0\n`, 'BadRecord'],
     ['a line of 3 MB of spaces after a record', `${a} 2${' '.repeat(3_000_000)}\n${b} 1\n`, 'graph'],
     ['a line of 3 MB of letters', `${a} 2\n${'a'.repeat(3_000_000)}\n`, 'BadRecord'],
-    ['a time of 3 MB of digits', `${a} ${'1'.repeat(3_000_000)}\n`, 'BadRecord'],
+    ['a time of 3 MB of digits', `${a} ${'1'.repeat(3_000_000)}\n`, 'graph'],
+    ['no time', `${a}  ${b} ${c}\n${b}  ${c}\n${c} \n`, 'graph'],
+    ['a parent of only digits and no time', `${a}  ${'1'.repeat(40)} ${b}\n${b} 1\n`, 'graph'],
+    ['a time that does not fit in 64 bits', `${a} 99999999999999999999 ${b}\n${b} 1\n`, 'graph'],
+    ['letters after a time', `${a} 12x\n`, 'BadRecord'],
   ]
   for (const [i, [name, log, code]] of cases.entries()) {
     test(`${name} ends in ${code}`, () => {

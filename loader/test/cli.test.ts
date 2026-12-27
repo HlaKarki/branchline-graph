@@ -51,11 +51,32 @@ async function runInTerminal(line: string, args: string[], extra: Record<string,
   return { code: child.exitCode, out: out.replaceAll('\r\n', '\n'), err: '' }
 }
 
+/** Gives `use` a function that runs a shell line in a new repository and returns what it prints. */
+async function withRepository(use: (inFolder: (line: string, stdin?: string) => Promise<string>) => Promise<void>): Promise<void> {
+  const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't' }
+  const config = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
+  const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+  const inFolder = async (line: string, stdin?: string): Promise<string> => {
+    const input = stdin === undefined ? 'ignore' : new Blob([stdin])
+    const { code, out, err } = await run(['sh', '-c', line], input, { ...who, ...config, GIT_DIR: join(folder, '.git') })
+    expect({ code, err }).toEqual({ code: 0, err: '' })
+    return out.trimEnd()
+  }
+  try {
+    await inFolder('git init -q -b main')
+    await use(inFolder)
+  } finally {
+    await rm(folder, { recursive: true })
+  }
+}
+
 const HISTORIES = [
   { name: 'small', refs: true },
   { name: 'long', refs: true },
   { name: 'newest', refs: false },
 ]
+
+const LOG_FORMAT = "--date-order --no-show-signature --format='%H %ct %P'"
 
 const hashOf = (n: number): string => n.toString(16).padStart(40, '0')
 const logOf = (name: string): Blob => Bun.file(golden(`${name}.records`))
@@ -213,8 +234,10 @@ describe('--color', () => {
 })
 
 describe('a mistake prints one line and no stack trace', () => {
-  const noInput = "No input. Run: git log --date-order --format='%H %ct %P' | branchline-graph draw\n"
-  const notRecord = (line: number) => `Line ${line} is not a commit record. Expected: <hash> <commit time> <parent hashes>\n`
+  const noInput = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw\n`
+  const notRecord = (line: number) =>
+    `Line ${line} is not a commit record, repeats a commit, or lists a commit below its parent. ` +
+    'Expected: <hash> <commit time> <parent hashes>, in the order of git log --date-order\n'
 
   for (const [name, cmd] of [['Node', node], ['native', native]] as const) {
     test(`with no pipe, from the ${name} command`, async () => {
@@ -229,6 +252,13 @@ describe('a mistake prints one line and no stack trace', () => {
     test(`for the plain output of git log, from the ${name} command`, async () => {
       const log = new Blob([`commit ${hashOf(1)}\nAuthor: Test <test@example.com>\n\n    message\n`])
       expect(await run([...cmd, 'draw'], log)).toEqual({ code: 1, out: '', err: notRecord(1) })
+    })
+
+    test(`for a commit that comes twice or below its parent, from the ${name} command`, async () => {
+      for (const parent of ['', hashOf(1)]) {
+        const log = new Blob([`${hashOf(1)} 2\n${hashOf(parent ? 2 : 1)} 1 ${parent}\n`])
+        expect(await run([...cmd, 'draw'], log)).toEqual({ code: 1, out: '', err: notRecord(2) })
+      }
     })
 
     test(`for a refs file that is not there, before the ${name} command reads the input`, async () => {
@@ -299,7 +329,7 @@ describe('help', () => {
     for (const args of [['--help'], ['draw', '--help'], ['-h']]) {
       const { code, out, err } = await run([...node, ...args], 'ignore')
       expect({ code, err }).toEqual({ code: 0, err: '' })
-      expect(out).toContain("git log --all --date-order --format='%H %ct %P' | branchline-graph draw")
+      expect(out).toContain(`git log --all ${LOG_FORMAT} | branchline-graph draw`)
       expect(out).toContain('git for-each-ref --format=')
       for (const flag of ['--refs', '--max-count', '--color', '--help', '--version']) expect(out).toContain(flag)
     }
@@ -321,25 +351,39 @@ describe('help', () => {
   test('shows a git for-each-ref line that gives the commit of an annotated tag', async () => {
     const { out } = await run([...node, '--help'], 'ignore')
     const line = out.split('\n').find((text) => text.includes('git for-each-ref'))!.trim().replace(/ > \S+$/, '')
-    const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't' }
-    const config = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
-    const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
-    const inFolder = async (...cmd: string[]): Promise<string> => {
-      const { code, out, err } = await run(cmd, 'ignore', { ...who, ...config, GIT_DIR: join(folder, '.git') })
-      expect({ code, err }).toEqual({ code: 0, err: '' })
-      return out.trimEnd()
-    }
-    try {
-      await inFolder('git', 'init', '-q', '-b', 'main')
-      await inFolder('git', 'commit', '-q', '--allow-empty', '-m', 'one')
-      await inFolder('git', 'tag', 'light')
-      await inFolder('git', 'tag', '-a', '-m', 'one', 'annotated')
-      const commit = await inFolder('git', 'rev-parse', 'HEAD')
-      const refs = await inFolder('sh', '-c', `exec ${line}`)
+    await withRepository(async (inFolder) => {
+      await inFolder('git commit -q --allow-empty -m one')
+      await inFolder('git tag light')
+      await inFolder('git tag -a -m one annotated')
+      const commit = await inFolder('git rev-parse HEAD')
+      const refs = await inFolder(line)
       expect(refs.split('\n')).toEqual([`${commit} refs/heads/main`, `${commit} refs/tags/annotated`, `${commit} refs/tags/light`])
-    } finally {
-      await rm(folder, { recursive: true })
-    }
+    })
+  })
+
+  test('shows a git log line that draws signed commits and commits with a broken date', async () => {
+    const { out } = await run([...node, '--help'], 'ignore')
+    const [, line] = /^Usage: (git log .*) \| branchline-graph draw$/m.exec(out)!
+    await withRepository(async (inFolder) => {
+      const tree = await inFolder('git mktree', '')
+      const signature = 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n bm90IGEgc2lnbmF0dXJl\n -----END PGP SIGNATURE-----\n'
+      const hashes: string[] = []
+      for (const [date, extra] of [[''], [' -5 +0000'], [' 99999999999999999999 +0000'], [''], [' 1700000000 +0000', signature]]) {
+        const parent = hashes.length === 0 ? '' : `parent ${hashes[0]}\n`
+        const commit = `tree ${tree}\n${parent}author t <t>${date}\ncommitter t <t>${date}\n${extra ?? ''}\none\n`
+        hashes.unshift(await inFolder('git hash-object -t commit -w --literally --stdin', commit))
+      }
+      await inFolder(`git update-ref refs/heads/main ${hashes[0]}`)
+      await inFolder('git config log.showSignature true')
+      expect(await inFolder("git log --format='%H'")).not.toBe(hashes.join('\n'))
+      const log = await inFolder(line!)
+      const drawn = hashes.map((hash) => `●  ${hash.slice(0, 7)}\n`)
+      for (const cmd of [node, native]) {
+        const { code, out: text, err } = await run([...cmd, 'draw'], new Blob([log]))
+        expect({ code, err }).toEqual({ code: 0, err: '' })
+        expect(text.split(/(?<=\n)/).filter((row) => row.startsWith('●'))).toEqual(drawn)
+      }
+    })
   })
 
   test('--version prints the version of the package', async () => {

@@ -3,7 +3,7 @@ namespace cli
 priv const PIECE_BYTES: u64 = 1048576
 priv const BATCH_ROWS: u64 = 512
 priv const SHORT_HASH: u64 = 7
-priv const NO_INPUT: str = "No input. Run: git log --date-order --format='%H %ct %P' | branchline-graph draw"
+priv const NO_INPUT: str = "No input. Run: git log --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw"
 priv const DRAW_FLAGS: str = "draw accepts --refs <file>, --max-count <n>."
 
 priv struct Options {

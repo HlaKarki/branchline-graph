@@ -144,6 +144,10 @@ priv fn parse_record(
 
     let time_start = skip_spaces(line, hash_end)
     let time_end = field_end(line, time_start)
+    // Git prints no time for a commit with a missing or negative date, so a field as long as a hash is the first parent.
+    if is_hash_length(time_end - time_start) {
+        time_end = time_start
+    }
     let .Some(seconds) = parse_time(line[time_start..time_end]) else {
         return BAD_INPUT
     }
@@ -264,7 +268,7 @@ priv fn mix(value: u64) -> u64 {
 }
 
 priv fn decode_hash(hex: [u8], mut raw: [u8]) -> u64 {
-    if hex.len() != 40 && hex.len() != 64 {
+    if !is_hash_length(hex.len()) {
         return 0
     }
     let width = hex.len() / 2
@@ -277,6 +281,10 @@ priv fn decode_hash(hex: [u8], mut raw: [u8]) -> u64 {
         raw[i] = high * 16 + low
     }
     width
+}
+
+priv fn is_hash_length(digits: u64) -> bool {
+    digits == 40 || digits == 64
 }
 
 priv fn hex_value(char: u8) -> u8 {
@@ -293,31 +301,30 @@ priv fn hex_digit(value: u8) -> u8 {
     if value < 10 { '0' + value } else { 'a' + (value - 10) }
 }
 
+/// 0 when there is no time or it does not fit, so that one corrupt date does not stop a whole history. Junk gives none.
 priv fn parse_time(text: [u8]) -> Option<i64> {
     let negative = text.len() > 0 && text[0] == '-'
     let first: u64 = if negative { 1 } else { 0 }
-    if first == text.len() {
+    if negative && first == text.len() {
         return .None
     }
     // The smallest i64 has no positive twin, so the digits add up below zero.
     let total: i64 = 0
+    let fits = true
     for i in first..text.len() {
         if text[i] < '0' || text[i] > '9' {
             return .None
         }
         let digit = (text[i] - '0').to_i64()
-        if total < (std.i64.MIN + digit) / 10 {
-            return .None
+        fits = fits && total >= (std.i64.MIN + digit) / 10
+        if fits {
+            total = total * 10 - digit
         }
-        total = total * 10 - digit
     }
-    if negative {
-        return .Some(total)
+    if !fits || (!negative && total == std.i64.MIN) {
+        return .Some(0)
     }
-    if total == std.i64.MIN {
-        return .None
-    }
-    .Some(-total)
+    .Some(if negative { total } else { -total })
 }
 
 priv fn find_line_end(bytes: [u8], from: u64) -> u64 {

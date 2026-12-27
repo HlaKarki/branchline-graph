@@ -6,6 +6,8 @@ const C: str = "cccccccccccccccccccccccccccccccccccccccc"
 const D: str = "0123456789abcdef0123456789abcdef01234567"
 const A64: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const B64: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const DIGITS: str = "1234567890123456789012345678901234567890"
+const DIGITS64: str = "1234567890123456789012345678901234567890123456789012345678901234"
 const SEED: u64 = 0x0123456789ABCDEF
 
 priv struct Log {
@@ -167,16 +169,40 @@ test "parse_chunk rejects a hash of another length than the first" {
     assert_bad_line("$A64 2\n$A 1\n", 2)
 }
 
-test "parse_chunk rejects a missing or malformed time" {
-    assert_bad_line("$A 3 $B\n$B\n", 2)
-    assert_bad_line("$A \n", 1)
+test "parse_chunk rejects a malformed time" {
     assert_bad_line("$A 12x\n", 1)
-    assert_bad_line("$A $B\n", 1)
     assert_bad_line("$A -\n", 1)
     assert_bad_line("$A - $B\n", 1)
     assert_bad_line("$A -1-1\n", 1)
     assert_bad_line("$A 1-\n", 1)
     assert_bad_line("$A +1\n", 1)
+    assert_bad_line("$A 99999999999999999999x\n", 1)
+    assert_bad_line("$A x $B\n", 1)
+}
+
+test "parse_chunk reads what git prints for a commit with no date and for a date that is too large" {
+    let log = new_log()
+    assert parse_checked("$A 1700000000 $B\n$B 99999999999999999999 $C\n$C  $D\n$D \n", mut log) == 4
+    assert log.st == [4, 4, 3, 4, 20, 0, 0, 0]
+    assert log.time[..4] == [1700000000, 0, 0, 0]
+    assert log.parents[..3] == [1, 2, 3]
+    assert log.parent_start[..5] == [0, 1, 2, 3, 3]
+}
+
+test "parse_chunk takes a field as long as a hash for the first parent, and reads time 0" {
+    for text in ["$A  $DIGITS $B\n", "$A $DIGITS $B\n", "$A64  $DIGITS64 $B64\n"] {
+        let log = new_log()
+        assert parse_checked(text, mut log) == 1
+        assert log.time[0] == 0
+        assert log.parents[..2] == [1, 2]
+        assert log.parent_start[..2] == [0, 2]
+    }
+    let log = new_log()
+    assert parse_checked("$A $DIGITS\n", mut log) == 1
+    assert find_in(log, DIGITS) == 1
+    assert_bad_line("$A $DIGITS64\n", 1)
+    assert_bad_line("$A64 $DIGITS\n", 1)
+    assert_bad_line("$A $A\n", 1)
 }
 
 test "parse_chunk reads the whole range of times" {
@@ -186,10 +212,14 @@ test "parse_chunk reads the whole range of times" {
     assert_time("007", 7)
     assert_time("9223372036854775807", std.i64.MAX)
     assert_time("-9223372036854775808", std.i64.MIN)
-    assert_bad_line("$A 9223372036854775808\n", 1)
-    assert_bad_line("$A -9223372036854775809\n", 1)
-    assert_bad_line("$A 123456789012345678901234567890\n", 1)
-    assert_bad_line("$A -123456789012345678901234567890\n", 1)
+}
+
+test "parse_chunk reads a time that does not fit as 0" {
+    assert_time("9223372036854775808", 0)
+    assert_time("-9223372036854775809", 0)
+    assert_time("123456789012345678901234567890", 0)
+    assert_time("-123456789012345678901234567890", 0)
+    assert_time("${DIGITS}1", 0)
 }
 
 test "parse_chunk rejects records out of topological order" {
