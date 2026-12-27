@@ -292,40 +292,40 @@ The core uses none. The loader gives each graph a random hash seed, to stop a pr
 
 `node bench/run.ts` loads the history of the Linux kernel in 3 engines: the native build, the WebAssembly file under Node, and a TypeScript baseline that parses the records, builds the edges and orders the lanes, but does not sort the branch tips, pick colours or make rows. The first run downloads about 900 MB. `node bench/run.ts --commits 100000` measures a made-up history and downloads nothing. Run `scripts/check.sh` first, because the benchmark needs its builds.
 
-The table is from commit `7cc75b6`, on an Apple M2 Max with 12 cores. The command names the newest commit to load, so you can load the same history:
+The table is from commit `555405a`, on an Apple M2 Max with 12 cores. The command names the newest commit to load, so you can load the same history:
 
 ```sh
 node bench/run.ts --head a79543c10b2022bbe6bc557a4c2f945f3b959e9e
 ```
 
-The machine was busy: the load average was 199.5 at the start. Read the CPU times, because the wall times include waiting for a core.
+The machine had other work: the load average was 5.9 at the start. Read the CPU times, because the wall times include waiting for a core.
 
 ```
 Streamed: the input comes in pieces of 1 MiB, and no engine knows its size
 
 CPU time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          404 (to 459)    576 (to 664)    386 (to 455)
-Build          30.9 (to 33.2)  41.8 (to 107)   46.0 (to 85.9)
-Lane order     26.1 (to 28.6)  31.1 (to 59.1)  35.0 (to 206)
-Whole load     461 (to 518)    653 (to 830)    500 (to 677)
-First load     501             830             529
-rows(0, 2000)  1.51 (to 1.66)  2.60 (to 4.75)  none
+Parse          212 (to 304)    305 (to 417)    333 (to 432)
+Build          29.4 (to 34.4)  39.4 (to 90.2)  41.6 (to 71.8)
+Lane order     24.7 (to 27.2)  29.8 (to 54.4)  32.9 (to 193)
+Whole load     266 (to 361)    376 (to 562)    427 (to 661)
+First load     361             562             524
+rows(0, 2000)  1.59 (to 1.65)  2.50 (to 4.79)  none
 Too close to compare, because the ranges overlap:
-  Parse: Native Blood and TypeScript
+  Parse: WebAssembly and TypeScript
   Build: WebAssembly and TypeScript
   Lane order: WebAssembly and TypeScript
-  Whole load: Native Blood and TypeScript, WebAssembly and TypeScript
+  Whole load: WebAssembly and TypeScript
 ```
 
-All 3 engines give the same lanes on the 1,531,081 commits. These are the CPU times of a whole load:
+All 3 engines give the same lanes on the 1,531,081 commits. The package has the WebAssembly build, so that is the one your program loads. These are the CPU times of a whole load:
 
-- **Streamed:** native Blood took 0.46 to 0.52 s, WebAssembly 0.65 to 0.83 s and TypeScript 0.50 to 0.68 s. Native Blood and TypeScript are too close to compare, and so are WebAssembly and TypeScript. WebAssembly was slower than native Blood in every load.
-- **In one piece:** native Blood took 0.47 to 0.51 s, WebAssembly 0.65 to 1.38 s and TypeScript 0.43 to 0.71 s. TypeScript had the shortest single load. The same pairs are too close to compare, and WebAssembly was again slower than native Blood in every load.
+- **Streamed:** native Blood took 0.27 to 0.36 s, WebAssembly 0.38 to 0.56 s and TypeScript 0.43 to 0.66 s. WebAssembly and TypeScript are too close to compare. Native Blood was faster than both in every load.
+- **In one piece:** native Blood took 0.25 to 0.31 s, WebAssembly 0.38 to 0.59 s and TypeScript 0.40 to 0.64 s. WebAssembly and TypeScript are again too close to compare, and native Blood was again faster than both in every load.
 
-Packing 2,000 rows in WebAssembly took 2.6 ms of CPU time at best, and 9.5 ms at worst.
+Packing 2,000 rows in WebAssembly took 2.5 ms of CPU time at best, and 5.0 ms at worst.
 
-A second run right after this one had the same pairs too close to compare for a whole load. Its best streamed loads took 0.50 s in native Blood, 0.64 s in WebAssembly and 0.49 s in TypeScript.
+A second run right after this one had the same pairs too close to compare for a whole load. Its best streamed loads took 0.30 s in native Blood, 0.40 s in WebAssembly and 0.45 s in TypeScript. The two runs disagree about the lane order of a streamed load: in the second one, all 3 engines were too close to compare.
 
 <details>
 <summary>The full output of the run</summary>
@@ -342,82 +342,79 @@ Memory         32 GiB
 System         Darwin 27.2.0 arm64
 Versions       Node 26.15.1, Bun 1.4.5, Blood 0.0.24
 Builds         Native Blood --release, WebAssembly --opt 2
-Repository     7cc75b6667c8c7b055d5902328f478255e2fe791
-Load average   199.5 over the last minute, at the start
-
-The load average was 199.5 on 12 cores, so each process often waited for a core. Read the CPU times, not the wall times.
+Repository     555405a46f1308c9a7245331cc9f41ea71fa9827
+Load average   5.9 over the last minute, at the start
 
 Streamed: the input comes in pieces of 1 MiB, and no engine knows its size
 
 CPU time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          404 (to 459)    576 (to 664)    386 (to 455)
-Build          30.9 (to 33.2)  41.8 (to 107)   46.0 (to 85.9)
-Lane order     26.1 (to 28.6)  31.1 (to 59.1)  35.0 (to 206)
-Whole load     461 (to 518)    653 (to 830)    500 (to 677)
-First load     501             830             529
-rows(0, 2000)  1.51 (to 1.66)  2.60 (to 4.75)  none
+Parse          212 (to 304)    305 (to 417)    333 (to 432)
+Build          29.4 (to 34.4)  39.4 (to 90.2)  41.6 (to 71.8)
+Lane order     24.7 (to 27.2)  29.8 (to 54.4)  32.9 (to 193)
+Whole load     266 (to 361)    376 (to 562)    427 (to 661)
+First load     361             562             524
+rows(0, 2000)  1.59 (to 1.65)  2.50 (to 4.79)  none
 Too close to compare, because the ranges overlap:
-  Parse: Native Blood and TypeScript
+  Parse: WebAssembly and TypeScript
   Build: WebAssembly and TypeScript
   Lane order: WebAssembly and TypeScript
-  Whole load: Native Blood and TypeScript, WebAssembly and TypeScript
+  Whole load: WebAssembly and TypeScript
 
 Wall time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          406 (to 636)    632 (to 975)    397 (to 842)
-Build          30.9 (to 36.8)  43.4 (to 111)   40.2 (to 95.0)
-Lane order     26.5 (to 64.7)  31.2 (to 106)   30.4 (to 361)
-Whole load     464 (to 716)    715 (to 1192)   475 (to 1022)
-First load     511             1192            475
-rows(0, 2000)  1.51 (to 2.30)  2.60 (to 2.85)  none
+Parse          212 (to 308)    305 (to 445)    316 (to 390)
+Build          29.4 (to 35.3)  39.4 (to 84.4)  36.0 (to 63.1)
+Lane order     24.7 (to 27.6)  29.8 (to 53.2)  28.2 (to 189)
+Whole load     266 (to 365)    376 (to 583)    399 (to 625)
+First load     365             583             463
+rows(0, 2000)  1.58 (to 1.65)  2.50 (to 2.84)  none
 Too close to compare, because the ranges overlap:
-  Parse: all three
+  Parse: Native Blood and WebAssembly, WebAssembly and TypeScript
   Build: WebAssembly and TypeScript
-  Lane order: all three
-  Whole load: all three
+  Lane order: WebAssembly and TypeScript
+  Whole load: WebAssembly and TypeScript
 
 One piece: the whole input at once, so each engine makes its room first
 
 CPU time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          407 (to 444)    576 (to 1214)   348 (to 430)
-Build          31.1 (to 34.4)  44.6 (to 101)   48.9 (to 75.1)
-Lane order     26.3 (to 31.0)  31.6 (to 64.9)  31.1 (to 200)
-Whole load     465 (to 507)    652 (to 1380)   428 (to 705)
-First load     507             1380            480
-rows(0, 2000)  1.51 (to 1.67)  2.61 (to 9.45)  none
+Parse          194 (to 248)    301 (to 441)    336 (to 383)
+Build          29.6 (to 33.3)  42.6 (to 97.7)  29.9 (to 79.3)
+Lane order     24.8 (to 29.5)  30.2 (to 55.8)  27.9 (to 208)
+Whole load     248 (to 307)    375 (to 594)    397 (to 641)
+First load     307             594             463
+rows(0, 2000)  1.55 (to 1.76)  2.51 (to 5.03)  none
 Too close to compare, because the ranges overlap:
-  Parse: Native Blood and TypeScript
-  Build: WebAssembly and TypeScript
-  Lane order: WebAssembly and TypeScript
-  Whole load: Native Blood and TypeScript, WebAssembly and TypeScript
+  Parse: WebAssembly and TypeScript
+  Build: Native Blood and TypeScript, WebAssembly and TypeScript
+  Lane order: Native Blood and TypeScript, WebAssembly and TypeScript
+  Whole load: WebAssembly and TypeScript
 
 Wall time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          454 (to 738)    684 (to 1689)   361 (to 758)
-Build          32.3 (to 49.1)  46.0 (to 159)   52.4 (to 105)
-Lane order     26.5 (to 41.0)  31.6 (to 65.0)  30.6 (to 242)
-Whole load     519 (to 805)    798 (to 1913)   470 (to 1106)
-First load     680             1913            481
-rows(0, 2000)  1.51 (to 14.3)  2.61 (to 22.2)  none
+Parse          194 (to 250)    301 (to 469)    335 (to 369)
+Build          29.6 (to 33.4)  42.7 (to 94.8)  30.2 (to 66.4)
+Lane order     24.8 (to 36.3)  30.3 (to 53.6)  27.5 (to 227)
+Whole load     249 (to 316)    375 (to 618)    394 (to 638)
+First load     310             618             423
+rows(0, 2000)  1.55 (to 1.85)  2.51 (to 2.96)  none
 Too close to compare, because the ranges overlap:
-  Parse: all three
-  Build: Native Blood and WebAssembly, WebAssembly and TypeScript
+  Parse: WebAssembly and TypeScript
+  Build: Native Blood and TypeScript, WebAssembly and TypeScript
   Lane order: all three
-  Whole load: all three
-  rows(0, 2000): Native Blood and WebAssembly
+  Whole load: WebAssembly and TypeScript
 
 Peak memory of one process, in MB
                      Native Blood  WebAssembly  TypeScript
-One load, streamed   314           370          433
-One load, one piece  281           477          362
-The input alone      149           223          223
+One load, streamed   314           372          427
+One load, one piece  281           477          361
+The input alone      149           222          224
 The memory of graph.wasm itself grew to: 167 MB streamed, 384 MB one piece.
 
 Cold start of graph.wasm in milliseconds, the best of 5 new processes, and the range
-CPU time   compile 2.93 (to 9.10), start 5.18 (to 11.7)
-Wall time  compile 0.27 (to 0.52), start 4.54 (to 9.32)
+CPU time   compile 4.80 (to 8.80), start 5.39 (to 11.4)
+Wall time  compile 0.26 (to 0.50), start 4.80 (to 7.30)
 
 What the numbers include
 Compare the engines inside one mode only. The two modes give them different work.
@@ -469,7 +466,7 @@ Do not raise them for a faster or smaller build with the same results, or for a 
 
 ## What is not tested
 
-Everything here ran on macOS on Apple silicon only. The WebAssembly file was built with Homebrew Clang 23.1.8 and with Apple clang 21.0.0, and both gave the same bytes. The command and a small program ran from the installed package on Node 22.21.1, 24.22.3, 26.13.0 and 26.15.1. The test suite ran on Node 26.15.1 and Bun 1.4.5.
+Everything here ran on macOS on Apple silicon only. The tests, the benchmark and the comparison with JetBrains used a WebAssembly file built with Homebrew Clang 23.1.8. Apple clang 21.0.0 builds a file with other bytes from the same source. The loader tests pass on that file too, and it gives the same rows on the 5 histories in the table under [How close it is to JetBrains](#how-close-it-is-to-jetbrains). The command and a small program ran from the installed package on Node 22.21.1, 24.22.3, 26.13.0 and 26.15.1. The test suite ran on Node 26.15.1 and Bun 1.4.5.
 
 These have not run:
 
