@@ -72,14 +72,23 @@ pub fn new_canvas() -> Canvas {
 
 priv fn grow<T: std.Copy>(mut array: Vec<T>, length: u64, move value: T) {
     // New zeros take no memory until something writes them, and a push writes them.
-    if array.len() == 0 {
-        array = Vec.filled(length, move value)
+    if array.len() == 0 && length > 0 {
+        // The array doubles from this size, so an odd first size ends up to twice as big as it needs to be.
+        array = Vec.filled(power_of_two_from(length), move value)
     } else if array.len() < length {
         array.reserve(length - array.len())
         while array.len() < length {
             array.push(value)
         }
     }
+}
+
+priv fn power_of_two_from(least: u64) -> u64 {
+    let power: u64 = 1
+    while power < least {
+        power *= 2
+    }
+    power
 }
 
 /// Every core function returns a count, or an error code below 0 that only a mistake in this file can cause.
@@ -101,10 +110,7 @@ pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
     grow(mut g.time, g.st[core.ST_COMMITS] + added, 0)
     grow(mut g.parent_start, g.st[core.ST_COMMITS] + added + 1, 0)
     grow(mut g.parents, g.st[core.ST_LINKS] + added, 0)
-    let slots = std.num.max(g.table.len(), 1)
-    while slots < 2 * hashes {
-        slots *= 2
-    }
+    let slots = std.num.max(g.table.len(), power_of_two_from(2 * hashes))
     if slots != g.table.len() {
         g.table = Vec.filled(slots, 0)
         let _ = count_of(core.rehash(g.keys, g.st, g.seed, mut g.table), "rehash")?
