@@ -151,10 +151,31 @@ describe('--max-count', () => {
     expect(await run([...native, ...args], logOf('small'))).toEqual(wanted)
   })
 
-  test('takes 0, and a number past the last row', async () => {
-    expect((await run([...node, 'draw', '--max-count=0'], logOf('newest'))).out).toBe('')
-    expect((await run([...node, 'draw', '--max-count=9999'], logOf('newest'))).out).toBe(await textOf('newest'))
+  test('takes 0, and any number past the last row, from both commands', async () => {
+    const all = await textOf('newest')
+    for (const cmd of [node, native]) {
+      for (const count of ['0', '000', '9999', '9007199254740992', '18446744073709551616', '9'.repeat(400)]) {
+        const wanted = { code: 0, out: Number(count) === 0 ? '' : all, err: '' }
+        expect(await run([...cmd, 'draw', '--max-count', count], logOf('newest'))).toEqual(wanted)
+      }
+    }
   })
+})
+
+test('both commands take the value of a flag after a space or after an equals sign', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'branchline=graph-'))
+  try {
+    const refs = join(folder, 'refs')
+    await Bun.write(refs, Bun.file(golden('small.refs')))
+    const wanted = await run([...node, 'draw', '--refs', refs, '--max-count', '3'], logOf('small'))
+    expect(wanted).toMatchObject({ code: 0, err: '' })
+    for (const cmd of [node, native]) {
+      expect(await run([...cmd, 'draw', '--refs', refs, '--max-count', '3'], logOf('small'))).toEqual(wanted)
+      expect(await run([...cmd, 'draw', `--refs=${refs}`, '--max-count=3'], logOf('small'))).toEqual(wanted)
+    }
+  } finally {
+    await rm(folder, { recursive: true })
+  }
 })
 
 describe('refs', () => {
@@ -168,6 +189,30 @@ describe('refs', () => {
     const text = await textOf('small')
     expect(text).toContain(' (topic, origin/main)\n')
     expect(text).toContain(' (tag: v1.0)\n')
+  })
+
+  test('lose one prefix, and only the spaces and the carriage returns at the end of their line', async () => {
+    const kept = ['\t', '\v', '\f', '\u00a0', '\u2028', '\u3000', '\ufeff'].map((end) => `a${end}`)
+    const names = new Map([
+      ['refs/heads/refs/tags/x', 'refs/tags/x'],
+      ['refs/heads/refs/heads/x', 'refs/heads/x'],
+      ['refs/remotes/refs/tags/x', 'refs/tags/x'],
+      ['refs/tags/refs/heads/x', 'tag: refs/heads/x'],
+      ['refs/notes/x', 'refs/notes/x'],
+      ['refs/heads/a  \r', 'a'],
+      ...kept.map((name) => [`refs/heads/${name}`, name] as const),
+    ])
+    const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    try {
+      const refs = join(folder, 'refs')
+      await Bun.write(refs, [...names.keys()].map((name) => `${hashOf(1)} ${name}\n`).join(''))
+      const wanted = { code: 0, out: `●  0000000 (${[...names.values()].join(', ')})\n`, err: '' }
+      for (const cmd of [node, native]) {
+        expect(await run([...cmd, 'draw', '--refs', refs], new Blob([`${hashOf(1)} 1\n`]))).toEqual(wanted)
+      }
+    } finally {
+      await rm(folder, { recursive: true })
+    }
   })
 })
 
@@ -282,19 +327,32 @@ describe('a mistake prints one line and no stack trace', () => {
     })
 
     test(`for a flag it does not know, from the ${name} command`, async () => {
-      const { code, out, err } = await run([...cmd, 'draw', '--colour', 'never'], logOf('small'))
-      expect({ code, out }).toEqual({ code: 2, out: '' })
-      expect(err).toStartWith('Unknown flag --colour. draw accepts --refs <file>, --max-count <n>')
-      expect(err.trimEnd()).not.toContain('\n')
+      const mistakes = [['--colour', 'never'], ['--colour=never'], ['-x=1'], ['x=1']]
+      const shown = ['flag --colour', 'flag --colour', 'flag -x=1', 'argument x=1']
+      for (const [i, args] of mistakes.entries()) {
+        const { code, out, err } = await run([...cmd, 'draw', ...args], logOf('small'))
+        expect({ code, out }).toEqual({ code: 2, out: '' })
+        expect(err).toStartWith(`Unknown ${shown[i]}. draw accepts --refs <file>, --max-count <n>`)
+        expect(err.trimEnd()).not.toContain('\n')
+      }
     })
 
     test(`for a bad --max-count, from the ${name} command`, async () => {
-      for (const value of ['-1', '1.5', 'ten', '', '1e3', '99999999999999999999999']) {
+      for (const value of ['-1', '+1', '1.5', 'ten', '', ' 1', '1e3', '1=1', '99999999999999999999999x']) {
         const err = `--max-count takes a whole number from 0, not "${value}".\n`
-        expect(await run([...cmd, 'draw', '--max-count', value], logOf('small'))).toEqual({ code: 2, out: '', err })
+        for (const args of [['--max-count', value], [`--max-count=${value}`]]) {
+          expect(await run([...cmd, 'draw', ...args], logOf('small'))).toEqual({ code: 2, out: '', err })
+        }
       }
-      const err = '--max-count needs a value.\n'
-      expect(await run([...cmd, 'draw', '--max-count'], logOf('small'))).toEqual({ code: 2, out: '', err })
+    })
+
+    test(`for a flag with no value, from the ${name} command`, async () => {
+      for (const flag of ['--refs', '--max-count']) {
+        const wanted = { code: 2, out: '', err: `${flag} needs a value.\n` }
+        expect(await run([...cmd, 'draw', flag], logOf('small'))).toEqual(wanted)
+      }
+      const wanted = { code: 1, out: '', err: 'Cannot read refs file \n' }
+      expect(await run([...cmd, 'draw', '--refs='], logOf('small'))).toEqual(wanted)
     })
 
     test(`for a wrong or missing command, from the ${name} command`, async () => {

@@ -81,7 +81,7 @@ function parseFlags(args: readonly string[]): DrawOptions {
 }
 
 function parseCount(value: string): number {
-  if (/^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value))) return Number(value)
+  if (/^[0-9]+$/.test(value)) return Number(value)
   throw usageError(`--max-count takes a whole number from 0, not "${value}".`)
 }
 
@@ -134,15 +134,20 @@ function readRefs(path: string): Uint8Array {
 function labelsOf(graph: Graph, refs: Uint8Array): Map<number, string[]> {
   const labels = new Map<number, string[]>()
   for (const line of new TextDecoder().decode(refs).split('\n')) {
-    const [hash = '', name = ''] = line.trim().split(/ +/)
+    // The parser takes off these two characters, and trim() would also take off others that a ref name can end with.
+    const [hash = '', name = ''] = line.replace(/[ \r]+$/, '').split(/ +/)
     const commit = graph.indexOf(hash)
     if (commit === undefined) continue
-    const label = name.replace(/^refs\/(?:heads|remotes)\//, '').replace(/^refs\/tags\//, 'tag: ')
+    const label = shortName(name)
     const names = labels.get(commit)
     if (names) names.push(label)
     else labels.set(commit, [label])
   }
   return labels
+}
+
+function shortName(name: string): string {
+  return name.replace(/^refs\/(heads|remotes|tags)\//, (_, kind) => (kind === 'tags' ? 'tag: ' : ''))
 }
 
 function plainText(cells: Int32Array): string {

@@ -67,21 +67,29 @@ priv fn parse_flags(args: [str]) -> Options fails { Failure } {
     let options = Options { refs: .None, max_count: std.u64.MAX }
     let at: u64 = 0
     while at < args.len() {
-        let flag = args[at]
+        let flag = args[at].clone()
+        let value: Option<str> = .None
+        if std.text.starts_with(flag, "--") && std.bytes.find_byte_opt(std.bytes.of_str(flag), '=') is .Some(equals) {
+            value = .Some(flag[equals + 1..].clone())
+            flag = flag[..equals].clone()
+        }
         if flag != "--refs" && flag != "--max-count" {
             let kind = if std.text.starts_with(flag, "-") { "flag" } else { "argument" }
             fail usage_error("Unknown $kind $flag. $DRAW_FLAGS")
         }
-        if at + 1 == args.len() {
-            fail usage_error("$flag needs a value.")
+        if value is .None && at + 1 < args.len() {
+            at += 1
+            value = .Some(args[at].clone())
         }
-        let value = args[at + 1].clone()
-        if flag == "--refs" {
-            options.refs = .Some(value)
-        } else {
-            options.max_count = parse_count(value)?
+        match value {
+            .Some(given) => if flag == "--refs" {
+                options.refs = .Some(given)
+            } else {
+                options.max_count = parse_count(given)?
+            }
+            .None => fail usage_error("$flag needs a value.")
         }
-        at += 2
+        at += 1
     }
     options
 }
@@ -96,6 +104,7 @@ priv fn parse_count(value: str) -> u64 fails { Failure } {
     try {
         std.num.parse_u64(value)?
     } catch {
+        std.Overflow { .. } => std.u64.MAX
         _ => fail usage_error(move wrong)
     }
 }
@@ -170,7 +179,8 @@ priv fn random_seed() -> u64 needs { std.sys.Random } fails { std.os.Errno } {
 priv fn labels_of(graph: Graph, refs: [u8]) -> Map<u64, str> {
     let labels: Map<u64, str> = Map.new()
     for line in std.text.split(std.text.from_utf8_lossy(refs), "\n") {
-        let fields = std.text.split(std.text.trim(line), " ")
+        // The parser takes off these two bytes, and `trim` would also take off others that a ref name can end with.
+        let fields = std.text.split(std.text.trim_bytes(line, |byte| byte == ' ' || byte == '\r'), " ")
         let row = match row_of(graph, std.bytes.of_str(fields[0])) {
             .Some(row) => row
             .None => continue
