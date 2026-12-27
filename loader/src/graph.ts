@@ -1,6 +1,7 @@
 import { WasmArray } from './array.js'
 import { BAD_INPUT, Engine, type ArrayPart } from './engine.js'
 import { EngineError } from './errors.js'
+import { textLines } from './text.js'
 import { packagedWasm } from './wasm.js'
 import { recommendedWidth } from './width.js'
 
@@ -368,6 +369,7 @@ export class View {
   readonly #engine: Engine
   readonly #arrays: GraphArrays
   readonly #packed: WasmArray<Int32Array>
+  readonly #cells: WasmArray<Int32Array>
   readonly #scratch: WasmArray<Int32Array>
   readonly #need: WasmArray<BigUint64Array>
   #longLinesHidden = true
@@ -380,6 +382,7 @@ export class View {
     this.#engine = engine
     this.#arrays = arrays
     this.#packed = new WasmArray(engine, Int32Array)
+    this.#cells = new WasmArray(engine, Int32Array)
     this.#scratch = new WasmArray(engine, Int32Array)
     this.#need = new WasmArray(engine, BigUint64Array, 2)
   }
@@ -399,6 +402,34 @@ export class View {
    * If it throws `TooLarge`, the view still works, so you can ask for fewer rows.
    */
   rows(start: number, count: number): Int32Array {
+    const words = this.#packRows(start, count)
+    return this.#packed.values.slice(0, words)
+  }
+
+  /**
+   * The text drawing of `count` rows from row `start`, for `textLines`. It starts with the connector lines above row
+   * `start`, so the drawings of rows in sequence join.
+   * @internal
+   */
+  draw(start: number, count: number): Int32Array {
+    const above = start > 0 && count > 0 ? 1 : 0
+    const words = this.#packRows(start - above, count + above)
+    const length = this.#engine.callSized(
+      'bg_draw_cells',
+      { output: this.#cells, scratch: this.#scratch, need: this.#need },
+      this.#packed,
+      BigInt(words),
+      this.#scratch,
+      this.#cells,
+      this.#need,
+    )
+    const drawn = this.#cells.values.slice(0, length)
+    if (above === 0) return drawn
+    const { value: rowAbove } = textLines(drawn).next()
+    return drawn.subarray(rowAbove && rowAbove.cells.byteOffset / drawn.BYTES_PER_ELEMENT + rowAbove.cells.length)
+  }
+
+  #packRows(start: number, count: number): number {
     this.#assertOpen()
     if (!isCount(start) || !isCount(count) || start + count > this.rowCount) {
       const message = `Cannot read ${count} rows from row ${start}. The view has ${this.rowCount} rows.`
@@ -418,7 +449,7 @@ export class View {
       this.#need,
     )
     this.#engine.callOrFail('bg_color_rows', this.#packed, BigInt(words), layoutIndex, headNodes, headLayout, headColor)
-    return this.#packed.values.slice(0, words)
+    return words
   }
 
   /** The row of a commit number, or undefined for a number that is not one. */
@@ -441,7 +472,7 @@ export class View {
     if (this.#freed) return
     this.#freed = true
     if (!this.#engine.isLive) return
-    for (const array of [this.#packed, this.#scratch, this.#need]) array.free()
+    for (const array of [this.#packed, this.#cells, this.#scratch, this.#need]) array.free()
   }
 
   get #limits(): LineLimits {

@@ -1,1 +1,794 @@
 namespace draw
+
+/// A text line is `commit, count` and then `count` cells of a code point and a colour number.
+/// `commit` is `core.NONE` for a connector line, which has no dot. A cell with colour 0 has no colour of its own.
+pub const LINE_INTS: u64 = 2
+pub const CELL_INTS: u64 = 2
+
+// A graph column takes 2 cells, and the second one is the gap before the next column.
+priv const COLUMN_CELLS: u64 = 2
+priv const COLUMN_INTS: u64 = COLUMN_CELLS * CELL_INTS
+
+// A link is a line between two rows as `from, top, bottom, to, colour, dashed, net`.
+// It moves from column `from` to `top` on diagonals, along its net to `bottom`, and on diagonals to `to`.
+priv const LINK_INTS: u64 = 7
+priv const LINK_TOP: u64 = 1
+priv const LINK_BOTTOM: u64 = 2
+priv const LINK_TO: u64 = 3
+priv const LINK_COLOR: u64 = 4
+priv const LINK_DASHED: u64 = 5
+priv const LINK_NET: u64 = 6
+
+// The links of a net share a horizontal: those that leave one dot, those that reach one dot, or one that crosses others.
+// The nets run from top to bottom in the order of their numbers.
+priv const NET_ABSENT: i32 = -1
+priv const NET_OUT: i32 = 0
+priv const NET_FIRST_CROSS: i32 = 1
+priv const NET_IN: i32 = 2147483645
+priv const NET_END: i32 = 2147483646
+priv const NET_OPEN: i32 = 2147483647
+
+// A pin is `strokes, link + 1`, and the row drawing keeps `marks, colour` in the same place.
+priv const PIN_INTS: u64 = 2
+
+priv const STROKE_UP: i32 = 1
+priv const STROKE_DOWN: i32 = 2
+priv const STROKE_LEFT: i32 = 4
+priv const STROKE_RIGHT: i32 = 8
+
+priv const MARK_DOT: i32 = 1
+priv const MARK_UP: i32 = 2
+priv const MARK_DOWN: i32 = 4
+priv const MARK_ARROW_UP: i32 = 8
+priv const MARK_ARROW_DOWN: i32 = 16
+priv const MARK_TERMINAL: i32 = 32
+priv const MARK_DASHED: i32 = 64
+priv const MARK_NOT_LOADED: i32 = 128
+
+priv const BLANK: i32 = 0x20
+priv const DOT: i32 = 0x25CF
+priv const DOT_NOT_LOADED: i32 = 0x25CB
+priv const VERTICAL: i32 = 0x2502
+priv const VERTICAL_DASHED: i32 = 0x2506
+priv const UPPER_HALF: i32 = 0x2575
+priv const LOWER_HALF: i32 = 0x2577
+priv const HORIZONTAL: i32 = 0x2500
+priv const HORIZONTAL_DASHED: i32 = 0x2504
+priv const CROSS: i32 = 0x253C
+priv const TO_RIGHT: i32 = 0x2572
+priv const TO_RIGHT_DASHED: i32 = 0x22F1
+priv const TO_LEFT: i32 = 0x2571
+priv const TO_LEFT_DASHED: i32 = 0x22F0
+
+// The links of a pair of rows never outnumber the elements of both, and a line never uses more than twice as many columns.
+priv const SCRATCH_PER_ELEMENT: u64 = LINK_INTS + 2 + 2 * PIN_INTS + 2 * COLUMN_INTS
+
+/// Offsets into `scratch`. `by_top` and `by_bottom` hold `link + 1` for a column of the upper and of the lower row.
+@derive(Copy)
+priv struct Area {
+    by_top: u64
+    by_bottom: u64
+    pins: u64
+    text: u64
+}
+
+@derive(Copy)
+priv struct Row {
+    commit: i32
+    at: u64
+    count: u64
+    columns: u64
+    dot: u64
+    end: u64
+}
+
+@derive(Copy)
+priv struct Plan {
+    code: i64
+    links: u64
+    crosses: i32
+    fans_out: bool
+    fans_in: bool
+    joins_dots: bool
+    stays: bool
+    needs_line: bool
+    columns: u64
+    before: u64
+    after: u64
+}
+
+@derive(Copy)
+priv struct Span {
+    low: i32
+    high: i32
+}
+
+/// A connector line. It draws the nets `first..=last`, step `before` of the moves above them and step `after` of the moves below.
+@derive(Copy)
+priv struct Line {
+    first: i32
+    last: i32
+    before: u64
+    after: u64
+}
+
+/// Draws packed rows as text lines: one per row, and connector lines between two rows where a line changes column.
+/// To draw a long graph in parts, start each part with the last row of the one before and skip its first text line.
+/// -3 with a size in `need` above what was passed means retry with that size, and any other error is a failure.
+/// `need[0]` is the length of `cells` that fits, or 0 until `scratch` fits, and `need[1]` is the length of `scratch`.
+pub fn draw_cells(packed: [i32], words: u64, mut scratch: [i32], mut cells: [i32], mut need: [u64]) -> i64 {
+    if need.len() < 2 {
+        return core.TOO_SMALL
+    }
+    need[0] = 0
+    need[1] = 0
+    if packed.len() < words {
+        return core.OUT_OF_RANGE
+    }
+    let most = count_elements(packed[..words])
+    if most < 0 {
+        return most
+    }
+    let room = most.to_u64()
+    need[1] = room * SCRATCH_PER_ELEMENT
+    if scratch.len() < need[1] {
+        return core.TOO_SMALL
+    }
+
+    let area = new_area(room)
+    let written: u64 = 0
+    let at: u64 = 0
+    while at < words {
+        let row = read_row(packed, at)
+        written = draw_row(packed, row, area, written, mut scratch, mut cells)
+        at = row.end
+        if at < words {
+            let plan = plan_links(packed, row, read_row(packed, at), area, mut scratch)
+            if plan.code < 0 {
+                return plan.code
+            }
+            written = draw_links(plan, area, written, mut scratch, mut cells)
+        }
+    }
+    need[0] = written
+    if cells.len() < written {
+        return core.TOO_SMALL
+    }
+    written.to_i64()
+}
+
+priv fn new_area(room: u64) -> Area {
+    let by_top = room * LINK_INTS
+    let by_bottom = by_top + room
+    let pins = by_bottom + room
+    Area { by_top, by_bottom, pins, text: pins + 2 * room * PIN_INTS }
+}
+
+/// The most elements that two rows in sequence have, or `OUT_OF_RANGE` when the integers are not packed rows.
+priv fn count_elements(packed: [i32]) -> i64 {
+    let most: u64 = 0
+    let before: u64 = 0
+    let at: u64 = 0
+    while at < packed.len() {
+        let count = element_count(packed, at)
+        if count == 0 {
+            return core.OUT_OF_RANGE
+        }
+        let end = at + core.ROW_INTS + count * core.ELEMENT_INTS
+        let below = if end < packed.len() { element_count(packed, end) } else { 0 }
+        let dots: u64 = 0
+        for i in 0..count {
+            let element = at + core.ROW_INTS + i * core.ELEMENT_INTS
+            if !is_column(packed[element + core.ELEMENT_COLUMN], count) {
+                return core.OUT_OF_RANGE
+            }
+            if packed[element] & core.FLAG_LINE == 0 {
+                dots += 1
+            } else if end < packed.len() && links_down(packed[element]) {
+                if !is_column(packed[element + core.ELEMENT_OTHER], below) {
+                    return core.OUT_OF_RANGE
+                }
+            }
+        }
+        if dots != 1 {
+            return core.OUT_OF_RANGE
+        }
+        most = std.num.max(most, before + count)
+        before = count
+        at = end
+    }
+    most.to_i64()
+}
+
+/// The number of elements of the row at `at`, or 0 when it does not fit.
+priv fn element_count(packed: [i32], at: u64) -> u64 {
+    if packed.len() - at < core.ROW_INTS {
+        return 0
+    }
+    let count = packed[at + core.ROW_COUNT]
+    let room = (packed.len() - at - core.ROW_INTS) / core.ELEMENT_INTS
+    if count < 0 || count.to_u64() > room { 0 } else { count.to_u64() }
+}
+
+// Elements fill the columns of a row from the left, so a column number is below their count.
+priv fn is_column(column: i32, count: u64) -> bool {
+    column >= 0 && column.to_u64() < count
+}
+
+priv fn links_down(flags: i32) -> bool {
+    let mask = core.FLAG_LINE | core.FLAG_DOWN | core.FLAG_TERMINAL
+    (flags & mask) == (core.FLAG_LINE | core.FLAG_DOWN)
+}
+
+priv fn read_row(packed: [i32], at: u64) -> Row {
+    let count = element_count(packed, at)
+    let first = at + core.ROW_INTS
+    let row = Row { commit: packed[at], at: first, count, columns: 0, dot: 0, end: first + count * core.ELEMENT_INTS }
+    for i in 0..count {
+        let element = first + i * core.ELEMENT_INTS
+        let column = packed[element + core.ELEMENT_COLUMN].to_u64()
+        row.columns = std.num.max(row.columns, column + 1)
+        if packed[element] & core.FLAG_LINE == 0 {
+            row.dot = column
+        }
+    }
+    row
+}
+
+priv fn draw_row(packed: [i32], row: Row, area: Area, start: u64, mut s: [i32], mut cells: [i32]) -> u64 {
+    std.slice.fill(mut s[area.pins..area.pins + row.count * PIN_INTS], 0)
+    for i in 0..row.count {
+        let element = row.at + i * core.ELEMENT_INTS
+        let pin = area.pins + packed[element + core.ELEMENT_COLUMN].to_u64() * PIN_INTS
+        s[pin] = s[pin] | marks_of(packed[element], packed[element + core.ELEMENT_KIND])
+        s[pin + 1] = packed[element + core.ELEMENT_COLOR]
+    }
+    clear_text(area, row.count, mut s)
+    for column in 0..row.count {
+        let pin = area.pins + column * PIN_INTS
+        let code = row_glyph(s[pin])
+        let color = if code == BLANK { 0 } else { s[pin + 1] }
+        put_cell(area, column * COLUMN_CELLS, code, color, mut s)
+    }
+    write_text(area, row.commit, row.count, start, s, mut cells)
+}
+
+priv fn marks_of(flags: i32, kind: i32) -> i32 {
+    if flags & core.FLAG_LINE == 0 {
+        return MARK_DOT
+    }
+    let down = flags & core.FLAG_DOWN != 0
+    let marks = if down { MARK_DOWN } else { MARK_UP }
+    if flags & core.FLAG_ARROW != 0 {
+        marks = marks | (if down { MARK_ARROW_DOWN } else { MARK_ARROW_UP })
+    }
+    if flags & core.FLAG_TERMINAL != 0 {
+        marks = marks | MARK_TERMINAL
+        if kind == core.EDGE_NOT_LOADED.to_i32() {
+            marks = marks | MARK_NOT_LOADED
+        }
+    }
+    if flags & core.STYLE_DASHED != 0 { marks | MARK_DASHED } else { marks }
+}
+
+priv fn row_glyph(marks: i32) -> i32 {
+    let dashed = marks & MARK_DASHED != 0
+    let cut = marks & MARK_TERMINAL != 0
+    if marks == 0 {
+        BLANK
+    } else if marks & MARK_DOT != 0 {
+        DOT
+    } else if marks & MARK_NOT_LOADED != 0 {
+        DOT_NOT_LOADED
+    } else if marks & MARK_ARROW_DOWN != 0 {
+        if cut { if dashed { 0x21E3 } else { 0x2193 } } else { if dashed { 0x25BD } else { 0x25BC } }
+    } else if marks & MARK_ARROW_UP != 0 {
+        if cut { if dashed { 0x21E1 } else { 0x2191 } } else { if dashed { 0x25B3 } else { 0x25B2 } }
+    } else if dashed {
+        VERTICAL_DASHED
+    } else if marks & MARK_DOWN == 0 {
+        UPPER_HALF
+    } else if marks & MARK_UP == 0 {
+        LOWER_HALF
+    } else {
+        VERTICAL
+    }
+}
+
+/// Reads the lines between two rows, puts them in nets and gives each one its columns.
+priv fn plan_links(packed: [i32], upper: Row, lower: Row, area: Area, mut s: [i32]) -> Plan {
+    let plan = Plan {
+        code: 0
+        links: 0
+        crosses: 0
+        fans_out: false
+        fans_in: false
+        joins_dots: false
+        stays: false
+        needs_line: false
+        columns: 0
+        before: 0
+        after: 0
+    }
+    std.slice.fill(mut s[area.by_top..area.by_top + upper.count], 0)
+    std.slice.fill(mut s[area.by_bottom..area.by_bottom + lower.count], 0)
+    let leaving: u64 = 0
+    let reaching: u64 = 0
+    for i in 0..upper.count {
+        let element = upper.at + i * core.ELEMENT_INTS
+        let flags = packed[element]
+        if !links_down(flags) {
+            continue
+        }
+        let from = packed[element + core.ELEMENT_COLUMN].to_u64()
+        let to = packed[element + core.ELEMENT_OTHER].to_u64()
+        let leaves = from == upper.dot
+        let reaches = to == lower.dot
+        // A commit can name one parent twice, and both lines then cover each other.
+        if leaves && reaches && plan.joins_dots {
+            continue
+        }
+        if (!leaves && s[area.by_top + from] != 0) || (!reaches && s[area.by_bottom + to] != 0) {
+            plan.code = core.OUT_OF_RANGE
+            return plan
+        }
+        let link = plan.links * LINK_INTS
+        s[link] = from.to_i32()
+        s[link + LINK_TO] = to.to_i32()
+        s[link + LINK_COLOR] = packed[element + core.ELEMENT_COLOR]
+        s[link + LINK_DASHED] = flags & core.STYLE_DASHED
+        s[link + LINK_NET] = NET_OPEN
+        plan.links += 1
+        s[area.by_top + from] = plan.links.to_i32()
+        s[area.by_bottom + to] = plan.links.to_i32()
+        if leaves && reaches {
+            plan.joins_dots = true
+            // The rows show only the dots at its ends, so a dashed line needs a line of its own.
+            plan.needs_line = s[link + LINK_DASHED] != 0
+        }
+        leaving += if leaves { 1 } else { 0 }
+        reaching += if reaches { 1 } else { 0 }
+    }
+    // Two rows that touch look joined, so a column where no line joins them needs a gap.
+    for column in 0..std.num.min(upper.columns, lower.columns) {
+        plan.needs_line = plan.needs_line || s[area.by_top + column] == 0
+    }
+    plan.fans_out = leaving > 1
+    plan.fans_in = reaching > 1
+    // A line from dot to dot in both fans leaves the first net straight down, so the dot's column stays taken until the last net.
+    plan.stays = plan.fans_out && plan.fans_in && plan.joins_dots
+    choose_nets(upper, lower, area, mut plan, mut s)
+    place_links(upper, lower, area, mut plan, mut s)
+    plan
+}
+
+// Lines that keep their order can all move at once on diagonals, so only a line that crosses one of them needs a net.
+priv fn choose_nets(upper: Row, lower: Row, area: Area, mut plan: Plan, mut s: [i32]) {
+    let furthest: i32 = -1
+    for column in 0..upper.count {
+        let index = s[area.by_top + column]
+        if index == 0 || column == upper.dot {
+            continue
+        }
+        let link = (index - 1).to_u64() * LINK_INTS
+        let to = s[link + LINK_TO]
+        if to == lower.dot.to_i32() {
+            continue
+        }
+        if to > furthest {
+            furthest = to
+            s[link + LINK_NET] = NET_ABSENT
+        } else {
+            s[link + LINK_NET] = NET_FIRST_CROSS + plan.crosses
+            plan.crosses += 1
+        }
+    }
+    for i in 0..plan.links {
+        let link = i * LINK_INTS
+        if s[link + LINK_NET] != NET_OPEN {
+            continue
+        }
+        if plan.fans_in && s[link + LINK_TO] == lower.dot.to_i32() {
+            s[link + LINK_NET] = NET_IN
+        } else if plan.fans_out && s[link] == upper.dot.to_i32() {
+            s[link + LINK_NET] = NET_OUT
+        } else if crosses_one(plan, link, s) {
+            s[link + LINK_NET] = NET_FIRST_CROSS + plan.crosses
+            plan.crosses += 1
+        } else {
+            s[link + LINK_NET] = NET_ABSENT
+        }
+    }
+}
+
+priv fn crosses_one(plan: Plan, link: u64, s: [i32]) -> bool {
+    for i in 0..plan.links {
+        let other = i * LINK_INTS
+        if s[other + LINK_NET] == NET_ABSENT && (s[other] < s[link]) != (s[other + LINK_TO] < s[link + LINK_TO]) {
+            return true
+        }
+    }
+    false
+}
+
+/// Walks the columns of both rows from the left, and gives each line that has no net one column for all the nets.
+priv fn place_links(upper: Row, lower: Row, area: Area, mut plan: Plan, mut s: [i32]) {
+    if !plan.fans_out && !plan.fans_in && plan.crosses == 0 {
+        for i in 0..plan.links {
+            let to = s[i * LINK_INTS + LINK_TO]
+            s[i * LINK_INTS + LINK_TOP] = to
+            s[i * LINK_INTS + LINK_BOTTOM] = to
+        }
+        measure_moves(mut plan, s)
+        return
+    }
+
+    let stem: i32 = 0
+    let hub: i32 = 0
+    let next: u64 = 0
+    let top = next_link(area.by_top, 0, upper.count, s)
+    let bottom = next_link(area.by_bottom, 0, lower.count, s)
+    while top < upper.count || bottom < lower.count {
+        let has_top = top < upper.count && net_at(s, area.by_top + top) != NET_ABSENT
+        let has_bottom = bottom < lower.count && net_at(s, area.by_bottom + bottom) != NET_ABSENT
+        let is_stem = has_top && plan.fans_out && top == upper.dot
+        let is_hub = has_bottom && plan.fans_in && bottom == lower.dot
+        // A dot that had to make room shares its column with its own line there, so that it moves no further than needed.
+        let is_pushed = next >= std.num.max(top, bottom)
+        let shares = has_top && has_bottom && if top == bottom {
+            is_hub || (if is_stem { !plan.stays } else { s[area.by_top + top] == s[area.by_bottom + bottom] })
+        } else if is_stem == is_hub || !is_pushed {
+            false
+        } else if is_stem {
+            !plan.stays && net_at(s, area.by_bottom + bottom) == NET_OUT
+        } else {
+            net_at(s, area.by_top + top) == NET_IN
+        }
+        let takes_top = has_top && (shares || !has_bottom || top <= bottom)
+        let takes_bottom = has_bottom && (shares || !takes_top)
+        let column = if takes_top {
+            std.num.max(next, top)
+        } else if takes_bottom {
+            std.num.max(next, bottom)
+        } else {
+            std.num.max(next, std.num.min(top, bottom))
+        }
+        next = column + 1
+        if takes_top || !takes_bottom {
+            if is_stem {
+                stem = column.to_i32()
+            } else if top < upper.count {
+                s[link_at(s, area.by_top + top) + LINK_TOP] = column.to_i32()
+            }
+            top = next_link(area.by_top, top + 1, upper.count, s)
+        }
+        if takes_bottom || !takes_top {
+            if is_hub {
+                hub = column.to_i32()
+            } else if bottom < lower.count {
+                s[link_at(s, area.by_bottom + bottom) + LINK_BOTTOM] = column.to_i32()
+            }
+            bottom = next_link(area.by_bottom, bottom + 1, lower.count, s)
+        }
+    }
+    for i in 0..plan.links {
+        let link = i * LINK_INTS
+        if plan.fans_out && s[link] == upper.dot.to_i32() {
+            s[link + LINK_TOP] = stem
+        }
+        if plan.fans_in && s[link + LINK_TO] == lower.dot.to_i32() {
+            s[link + LINK_BOTTOM] = hub
+        }
+    }
+    measure_moves(mut plan, s)
+}
+
+priv fn next_link(index: u64, from: u64, count: u64, s: [i32]) -> u64 {
+    let column = from
+    while column < count && s[index + column] == 0 {
+        column += 1
+    }
+    column
+}
+
+priv fn link_at(s: [i32], index: u64) -> u64 {
+    (s[index] - 1).to_u64() * LINK_INTS
+}
+
+priv fn net_at(s: [i32], index: u64) -> i32 {
+    s[link_at(s, index) + LINK_NET]
+}
+
+priv fn measure_moves(mut plan: Plan, s: [i32]) {
+    let highest: i32 = -1
+    for i in 0..plan.links {
+        let link = i * LINK_INTS
+        let top = s[link + LINK_TOP]
+        let bottom = s[link + LINK_BOTTOM]
+        highest = std.num.max(highest, std.num.max(std.num.max(s[link], s[link + LINK_TO]), std.num.max(top, bottom)))
+        plan.before = std.num.max(plan.before, distance(s[link], top))
+        plan.after = std.num.max(plan.after, distance(bottom, s[link + LINK_TO]))
+    }
+    plan.columns = (highest + 1).to_u64()
+}
+
+priv fn distance(a: i32, b: i32) -> u64 {
+    (if a < b { b - a } else { a - b }).to_u64()
+}
+
+/// The column after `steps` moves of one column from `from` to `to`.
+priv fn column_after(from: i32, to: i32, steps: u64) -> i32 {
+    if distance(from, to) <= steps {
+        to
+    } else if from < to {
+        from + steps.to_i32()
+    } else {
+        from - steps.to_i32()
+    }
+}
+
+priv fn draw_links(plan: Plan, area: Area, start: u64, mut s: [i32], mut cells: [i32]) -> u64 {
+    let written = start
+    let line = next_line(plan, NET_ABSENT, s)
+    let has_nets = line.first != NET_END
+    if !has_nets && plan.before == 0 && plan.after == 0 {
+        return if plan.needs_line { draw_line(plan, area, line, written, mut s, mut cells) } else { written }
+    }
+
+    let joins_first = has_nets && plan.before > 0 && fits_moves(plan, line, plan.before, 0, s)
+    let alone = plan.before - (if joins_first { 1 } else { 0 })
+    for step in 1..alone + 1 {
+        let moves = Line { first: NET_ABSENT, last: NET_ABSENT - 1, before: step, after: 0 }
+        written = draw_line(plan, area, moves, written, mut s, mut cells)
+    }
+    if joins_first {
+        line.before = plan.before
+    }
+
+    let drawn: u64 = 0
+    while line.first != NET_END {
+        let following = next_line(plan, line.last, s)
+        if following.first == NET_END && plan.after > 0 && fits_moves(plan, line, line.before, 1, s) {
+            line.after = 1
+            drawn = 1
+        }
+        written = draw_line(plan, area, line, written, mut s, mut cells)
+        line = following
+    }
+    for step in drawn + 1..plan.after + 1 {
+        let moves = Line { first: NET_END, last: NET_ABSENT, before: 0, after: step }
+        written = draw_line(plan, area, moves, written, mut s, mut cells)
+    }
+    written
+}
+
+/// The line of the net after net `done`, or one that starts at `NET_END`. The fans share a line when they do not touch.
+priv fn next_line(plan: Plan, done: i32, s: [i32]) -> Line {
+    let net = done + 1
+    if net == NET_OUT && !plan.fans_out {
+        net = NET_FIRST_CROSS
+    }
+    while net >= NET_FIRST_CROSS && net <= plan.crosses {
+        let span = span_of(plan, net, s)
+        if span.low < span.high {
+            return Line { first: net, last: net, before: 0, after: 0 }
+        }
+        net += 1
+    }
+    if net == NET_OUT {
+        let line = Line { first: NET_OUT, last: NET_OUT, before: 0, after: 0 }
+        if plan.fans_in && plan.crosses == 0 && !plan.stays {
+            let leaving = span_of(plan, NET_OUT, s)
+            let reaching = span_of(plan, NET_IN, s)
+            if leaving.high < reaching.low || reaching.high < leaving.low {
+                line.last = NET_IN
+            }
+        }
+        return line
+    }
+    if plan.fans_in && net <= NET_IN {
+        return Line { first: NET_IN, last: NET_IN, before: 0, after: 0 }
+    }
+    Line { first: NET_END, last: NET_END, before: 0, after: 0 }
+}
+
+priv fn span_of(plan: Plan, net: i32, s: [i32]) -> Span {
+    let span = Span { low: NET_END, high: -1 }
+    for i in 0..plan.links {
+        let link = i * LINK_INTS
+        if s[link + LINK_NET] != net {
+            continue
+        }
+        let top = s[link + LINK_TOP]
+        let bottom = s[link + LINK_BOTTOM]
+        span.low = std.num.min(span.low, std.num.min(top, bottom))
+        span.high = std.num.max(span.high, std.num.max(top, bottom))
+    }
+    span
+}
+
+/// Whether the moves of a step touch nothing that the nets of `line` draw, so that one text line can show both.
+/// With `after` 0 these are the moves of step `before`, and else the moves of step `after`.
+priv fn fits_moves(plan: Plan, line: Line, before: u64, after: u64, s: [i32]) -> bool {
+    let first = span_of(plan, line.first, s)
+    let last = span_of(plan, line.last, s)
+    for i in 0..plan.links {
+        let link = i * LINK_INTS
+        let above = Span {
+            low: column_after(s[link], s[link + LINK_TOP], std.num.max(before, 1) - 1)
+            high: column_after(s[link], s[link + LINK_TOP], before)
+        }
+        let below = Span { low: s[link + LINK_BOTTOM], high: column_after(s[link + LINK_BOTTOM], s[link + LINK_TO], after) }
+        let moves = if after == 0 { above } else { below }
+        if moves.low == moves.high {
+            continue
+        }
+        let net = s[link + LINK_NET]
+        if (net >= line.first && net <= line.last) || (after > 0 && above.low != above.high) {
+            return false
+        }
+        let gap = std.num.min(moves.low, moves.high)
+        if (gap >= first.low && gap < first.high) || (gap >= last.low && gap < last.high) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn draw_line(plan: Plan, area: Area, line: Line, start: u64, mut s: [i32], mut cells: [i32]) -> u64 {
+    clear_text(area, plan.columns, mut s)
+    for k in 0..plan.links {
+        let link = (plan.links - 1 - k) * LINK_INTS
+        let net = s[link + LINK_NET]
+        if net >= line.first && net <= line.last {
+            continue
+        }
+        let column = if net < line.first { s[link + LINK_BOTTOM] } else { s[link + LINK_TOP] }
+        let to = column
+        if line.before > 0 {
+            column = column_after(s[link], s[link + LINK_TOP], line.before - 1)
+            to = column_after(s[link], s[link + LINK_TOP], line.before)
+        }
+        if line.after > 0 && column == to {
+            column = column_after(s[link + LINK_BOTTOM], s[link + LINK_TO], line.after - 1)
+            to = column_after(s[link + LINK_BOTTOM], s[link + LINK_TO], line.after)
+        }
+        let cell = std.num.min(column, to).to_u64() * COLUMN_CELLS + (if column == to { 0 } else { 1 })
+        let dashed = s[link + LINK_DASHED] != 0
+        put_cell(area, cell, move_glyph(column, to, dashed), s[link + LINK_COLOR], mut s)
+    }
+    if line.first <= line.last && line.first != NET_END {
+        draw_net(plan, area, line.first, mut s)
+        if line.last != line.first {
+            draw_net(plan, area, line.last, mut s)
+        }
+    }
+    write_text(area, core.NONE, plan.columns, start, s, mut cells)
+}
+
+priv fn move_glyph(from: i32, to: i32, dashed: bool) -> i32 {
+    if from == to {
+        if dashed { VERTICAL_DASHED } else { VERTICAL }
+    } else if from < to {
+        if dashed { TO_RIGHT_DASHED } else { TO_RIGHT }
+    } else {
+        if dashed { TO_LEFT_DASHED } else { TO_LEFT }
+    }
+}
+
+// Each part of the horizontal shows the line with the nearest end, so every line has at least one cell in its own colour.
+priv fn draw_net(plan: Plan, area: Area, net: i32, mut s: [i32]) {
+    let span = span_of(plan, net, s)
+    let low = span.low.to_u64()
+    let high = span.high.to_u64()
+    std.slice.fill(mut s[area.pins + low * PIN_INTS..area.pins + (high + 1) * PIN_INTS], 0)
+    let hub: u64 = 0
+    let main: i32 = 0
+    for k in 0..plan.links {
+        let index = plan.links - 1 - k
+        let link = index * LINK_INTS
+        let top = s[link + LINK_TOP].to_u64()
+        let bottom = s[link + LINK_BOTTOM].to_u64()
+        let own = s[link + LINK_NET]
+        if own != net {
+            continue
+        }
+        let end = if net == NET_IN { top } else { bottom }
+        hub = if net == NET_IN { bottom } else { top }
+        main = index.to_i32() + 1
+        add_stroke(area, top, STROKE_UP, mut s)
+        add_stroke(area, bottom, STROKE_DOWN, mut s)
+        s[area.pins + end * PIN_INTS + 1] = main
+    }
+    if net == NET_OUT && plan.stays {
+        add_stroke(area, hub, STROKE_DOWN, mut s)
+    }
+    if s[area.pins + hub * PIN_INTS + 1] == 0 {
+        s[area.pins + hub * PIN_INTS + 1] = main
+    }
+
+    let owner: i32 = 0
+    for k in 0..high - hub {
+        let column = high - k
+        owner = draw_across(area, column, owner, STROKE_LEFT + (if column < high { STROKE_RIGHT } else { 0 }), mut s)
+        put_across(area, column * COLUMN_CELLS - 1, owner, mut s)
+    }
+    for column in low..hub {
+        owner = draw_across(area, column, owner, STROKE_RIGHT + (if column > low { STROKE_LEFT } else { 0 }), mut s)
+        put_across(area, column * COLUMN_CELLS + 1, owner, mut s)
+    }
+    let sides = (if hub > low { STROKE_LEFT } else { 0 }) + (if hub < high { STROKE_RIGHT } else { 0 })
+    let _ = draw_across(area, hub, main, sides, mut s)
+}
+
+priv fn add_stroke(area: Area, column: u64, stroke: i32, mut s: [i32]) {
+    let pin = area.pins + column * PIN_INTS
+    s[pin] = s[pin] | stroke
+}
+
+/// Draws a net at one column, and returns the link + 1 that owns the horizontal from there on.
+priv fn draw_across(area: Area, column: u64, owner: i32, sides: i32, mut s: [i32]) -> i32 {
+    let pin = area.pins + column * PIN_INTS
+    let cell = column * COLUMN_CELLS
+    if s[pin] != 0 {
+        let link = (s[pin + 1] - 1).to_u64() * LINK_INTS
+        put_cell(area, cell, box_glyph(s[pin] + sides), s[link + LINK_COLOR], mut s)
+        return s[pin + 1]
+    }
+    if s[area.text + cell * CELL_INTS] == BLANK {
+        put_across(area, cell, owner, mut s)
+    } else {
+        s[area.text + cell * CELL_INTS] = CROSS
+    }
+    owner
+}
+
+priv fn put_across(area: Area, cell: u64, owner: i32, mut s: [i32]) {
+    let link = (owner - 1).to_u64() * LINK_INTS
+    let code = if s[link + LINK_DASHED] != 0 { HORIZONTAL_DASHED } else { HORIZONTAL }
+    put_cell(area, cell, code, s[link + LINK_COLOR], mut s)
+}
+
+priv fn box_glyph(strokes: i32) -> i32 {
+    match strokes {
+        5 => 0x256F
+        6 => 0x256E
+        7 => 0x2524
+        9 => 0x2570
+        10 => 0x256D
+        11 => 0x251C
+        13 => 0x2534
+        14 => 0x252C
+        _ => CROSS
+    }
+}
+
+priv fn clear_text(area: Area, columns: u64, mut s: [i32]) {
+    for cell in 0..columns * COLUMN_CELLS {
+        put_cell(area, cell, BLANK, 0, mut s)
+    }
+}
+
+priv fn put_cell(area: Area, cell: u64, code: i32, color: i32, mut s: [i32]) {
+    s[area.text + cell * CELL_INTS] = code
+    s[area.text + cell * CELL_INTS + 1] = color
+}
+
+/// Writes the text line without the blanks at its end, or only counts it when `cells` is full. Returns where it ends.
+priv fn write_text(area: Area, commit: i32, columns: u64, start: u64, s: [i32], mut cells: [i32]) -> u64 {
+    let count = columns * COLUMN_CELLS
+    while count > 0 && s[area.text + (count - 1) * CELL_INTS] == BLANK {
+        count -= 1
+    }
+    let first = start + LINE_INTS
+    let end = first + count * CELL_INTS
+    if cells.len() < end {
+        return end
+    }
+    cells[start] = commit
+    cells[start + 1] = count.to_i32()
+    for i in 0..count * CELL_INTS {
+        cells[first + i] = s[area.text + i]
+    }
+    end
+}

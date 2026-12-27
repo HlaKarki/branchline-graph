@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+import { readFileSync } from 'node:fs'
+import { isatty } from 'node:tty'
+import { colorOf } from './color.js'
+import { Graph } from './graph.js'
+import { CELL_INTS, textLines } from './text.js'
+
+const COLOR_MODES = ['auto', 'always', 'never'] as const
+type ColorMode = (typeof COLOR_MODES)[number]
+
+interface DrawOptions {
+  refs: string | undefined
+  maxCount: number
+  color: ColorMode
+}
+
+const LOG_LINE = "git log --all --date-order --format='%H %ct %P'"
+// A tag can point at a tag object, and the graph knows only commits.
+const REFS_LINE =
+  "git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)'"
+
+const HELP = `Usage: ${LOG_LINE} | branchline-graph draw
+
+Draws the commit graph of a repository as text.
+
+  --refs <file>                 Show branch and tag names, and colour the lanes by branch
+  --max-count <n>               Print only the first n commits
+  --color auto|always|never     auto colours the lanes in a terminal, unless NO_COLOR is set
+  --help                        Show this text
+  --version                     Show the version
+
+You can write the refs file with:
+  ${REFS_LINE} > refs.txt
+`
+
+const NO_INPUT = "No input. Run: git log --date-order --format='%H %ct %P' | branchline-graph draw"
+const DRAW_FLAGS = 'draw accepts --refs <file>, --max-count <n>, --color auto|always|never.'
+
+const BATCH_ROWS = 512
+const SHORT_HASH = 7
+const DEFAULT_COLOR = '\x1b[39m'
+
+/** A message for the person at the terminal, with the exit code that goes with it. */
+class CommandError extends Error {
+  readonly exitCode: number
+
+  constructor(message: string, exitCode: number) {
+    super(message)
+    this.exitCode = exitCode
+  }
+}
+
+const usageError = (message: string): CommandError => new CommandError(message, 2)
+
+async function main(args: readonly string[]): Promise<void> {
+  if (args.includes('--help') || args.includes('-h')) return write(HELP)
+  if (args.includes('--version')) return write(`${packageVersion()}\n`)
+  const [command, ...flags] = args
+  if (command === undefined) throw usageError('No command. Run: branchline-graph draw')
+  if (command !== 'draw') throw usageError(`Unknown command ${command}. Run: branchline-graph draw`)
+  await draw(parseFlags(flags))
+}
+
+function parseFlags(args: readonly string[]): DrawOptions {
+  const options: DrawOptions = { refs: undefined, maxCount: Infinity, color: 'auto' }
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at]!
+    const equals = arg.startsWith('--') ? arg.indexOf('=') : -1
+    const flag = equals === -1 ? arg : arg.slice(0, equals)
+    const takeValue = (): string => {
+      const value = equals === -1 ? args[++at] : arg.slice(equals + 1)
+      if (value === undefined) throw usageError(`${flag} needs a value.`)
+      return value
+    }
+    if (flag === '--refs') options.refs = takeValue()
+    else if (flag === '--max-count') options.maxCount = parseCount(takeValue())
+    else if (flag === '--color') options.color = parseColorMode(takeValue())
+    else throw usageError(`Unknown ${flag.startsWith('-') ? 'flag' : 'argument'} ${flag}. ${DRAW_FLAGS}`)
+  }
+  return options
+}
+
+function parseCount(value: string): number {
+  if (/^[0-9]+$/.test(value) && Number.isSafeInteger(Number(value))) return Number(value)
+  throw usageError(`--max-count takes a whole number from 0, not "${value}".`)
+}
+
+function parseColorMode(value: string): ColorMode {
+  const mode = COLOR_MODES.find((name) => name === value)
+  if (mode === undefined) throw usageError(`--color takes auto, always or never, not "${value}".`)
+  return mode
+}
+
+async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<void> {
+  if (isatty(0)) throw usageError(NO_INPUT)
+  const refs = refsPath === undefined ? new Uint8Array(0) : readRefs(refsPath)
+  const loader = Graph.begin()
+  for await (const chunk of process.stdin) loader.push(chunk)
+  const graph = loader.finish(refs)
+
+  const labels = labelsOf(graph, refs)
+  const isColored = color === 'always' || (color === 'auto' && isatty(1) && !process.env.NO_COLOR)
+  const view = graph.view()
+  const rows = Math.min(maxCount, view.rowCount)
+  for (let start = 0; start < rows; start += BATCH_ROWS) {
+    let text = ''
+    for (const { commit, cells } of textLines(view.draw(start, Math.min(BATCH_ROWS, rows - start)))) {
+      text += isColored ? coloredText(cells) : plainText(cells)
+      if (commit !== undefined) text += `  ${graph.hashOf(commit)!.slice(0, SHORT_HASH)}`
+      const names = commit === undefined ? undefined : labels.get(commit)
+      if (names) text += ` (${names.join(', ')})`
+      text += '\n'
+    }
+    await write(text)
+  }
+}
+
+function readRefs(path: string): Uint8Array {
+  try {
+    return readFileSync(path)
+  } catch {
+    throw new CommandError(`Cannot read refs file ${path}`, 1)
+  }
+}
+
+function labelsOf(graph: Graph, refs: Uint8Array): Map<number, string[]> {
+  const labels = new Map<number, string[]>()
+  for (const line of new TextDecoder().decode(refs).split('\n')) {
+    const [hash = '', name = ''] = line.trim().split(/ +/)
+    const commit = graph.indexOf(hash)
+    if (commit === undefined) continue
+    const label = name.replace(/^refs\/(?:heads|remotes)\//, '').replace(/^refs\/tags\//, 'tag: ')
+    const names = labels.get(commit)
+    if (names) names.push(label)
+    else labels.set(commit, [label])
+  }
+  return labels
+}
+
+function plainText(cells: Int32Array): string {
+  let text = ''
+  for (let at = 0; at < cells.length; at += CELL_INTS) text += String.fromCodePoint(cells[at]!)
+  return text
+}
+
+function coloredText(cells: Int32Array): string {
+  let text = ''
+  let current = 0
+  for (let at = 0; at < cells.length; at += CELL_INTS) {
+    const glyph = String.fromCodePoint(cells[at]!)
+    const color = cells[at + 1]!
+    if (color !== current && glyph !== ' ') {
+      text += colorCode(color)
+      current = color
+    }
+    text += glyph
+  }
+  return current === 0 ? text : text + DEFAULT_COLOR
+}
+
+const colorCodes = new Map<number, string>()
+
+function colorCode(color: number): string {
+  let code = colorCodes.get(color)
+  if (code === undefined) {
+    const rgb = colorOf(color)
+    code = rgb === null ? DEFAULT_COLOR : `\x1b[38;2;${rgb.join(';')}m`
+    colorCodes.set(color, code)
+  }
+  return code
+}
+
+function packageVersion(): string {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+  return version
+}
+
+function write(text: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    process.stdout.write(text, (error) => (error ? reject(error) : resolve()))
+  })
+}
+
+function exitCodeOf(error: unknown): number {
+  if (error instanceof Error && 'code' in error && error.code === 'EPIPE') return 0
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+  return error instanceof CommandError ? error.exitCode : 1
+}
+
+// write() reports a closed pipe too, but Node stops with a stack trace when nothing listens here.
+process.stdout.on('error', () => {})
+
+try {
+  await main(process.argv.slice(2))
+} catch (error) {
+  process.exitCode = exitCodeOf(error)
+}

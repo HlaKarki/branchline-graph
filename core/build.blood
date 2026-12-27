@@ -5,7 +5,7 @@ priv const ST_NOT_LOADED: u64 = 5
 priv const ST_EDGES: u64 = 6
 
 priv const EDGE_USUAL: u8 = 0
-priv const EDGE_NOT_LOADED: u8 = 2
+pub const EDGE_NOT_LOADED: u8 = 2
 
 /// Call it once per log, because `parents` stops holding hash ids. An error code leaves every array as it was.
 pub fn resolve_parents(

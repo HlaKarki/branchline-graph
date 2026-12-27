@@ -8,7 +8,11 @@
   "engines": {
     "node": "^20.16.0 || >=22.3.0"
   },
+  "bin": {
+    "branchline-graph": "dist/cli.js"
+  },
   "scripts": {
+    "build": "tsc --rootDir src --outDir dist --declaration --stripInternal",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test"
   },
   "devDependencies": {

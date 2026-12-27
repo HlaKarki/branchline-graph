@@ -16,8 +16,10 @@ blood check
 blood lint
 blood test
 scripts/build-wasm.sh
+scripts/build-cli.sh
 
 cd loader
 bun install --frozen-lockfile
 bun run typecheck
+bun run build
 bun test

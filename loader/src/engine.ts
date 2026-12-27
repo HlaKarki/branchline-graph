@@ -25,7 +25,7 @@ export interface SizedArrays {
 }
 
 /** Raise this and `bg_abi` together when the loader could misread, or lack a function in, an older graph.wasm. */
-export const ABI_VERSION = 2
+export const ABI_VERSION = 3
 
 export const BAD_INPUT = -1
 const TOO_SMALL = -3
@@ -113,13 +113,14 @@ export class Engine {
 
   /** Grows `output` and `scratch` when the export asks for more room. List all three arrays in `args` too. */
   callSized(name: string, { output, scratch, need }: SizedArrays, ...args: CallArgument[]): number {
-    const result = this.call(name, ...args)
-    if (result !== TOO_SMALL) return this.orFail(name, result)
-    const [outputLength = 0, scratchLength = 0] = Array.from(need.values, Number)
-    if (outputLength <= output.length && scratchLength <= scratch.length) return this.orFail(name, result)
-    output.reserve(outputLength)
-    scratch.reserve(scratchLength)
-    return this.callOrFail(name, ...args)
+    for (;;) {
+      const result = this.call(name, ...args)
+      if (result !== TOO_SMALL) return this.orFail(name, result)
+      const [outputLength = 0, scratchLength = 0] = Array.from(need.values, Number)
+      if (outputLength <= output.length && scratchLength <= scratch.length) return this.orFail(name, result)
+      output.reserve(outputLength)
+      scratch.reserve(scratchLength)
+    }
   }
 
   drop(): void {

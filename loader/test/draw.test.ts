@@ -1,0 +1,194 @@
+import { describe, expect, test } from 'bun:test'
+import { Graph, unpackRows, type View } from '../src/index.js'
+import { textLines } from '../src/text.js'
+import { makeHistory } from './history.js'
+import { bytesOf, errorOf, wasm } from './support.js'
+
+const SEEDS = 100
+const [UP, DOWN, LEFT, RIGHT] = [1, 2, 4, 8]
+const STROKES: Record<string, number> = {
+  '│': UP | DOWN,
+  '╯': UP | LEFT,
+  '╮': DOWN | LEFT,
+  '┤': UP | DOWN | LEFT,
+  '╰': UP | RIGHT,
+  '╭': DOWN | RIGHT,
+  '├': UP | DOWN | RIGHT,
+  '┴': UP | LEFT | RIGHT,
+  '┬': DOWN | LEFT | RIGHT,
+}
+
+interface DrawnRow {
+  commit: number
+  text: string
+  /** The connector lines between the row and the next one. */
+  connectors: string[]
+}
+
+function load(log: string, refs = ''): Graph {
+  const loader = Graph.begin(0, { wasm })
+  loader.push(bytesOf(log))
+  return loader.finish(bytesOf(refs))
+}
+
+function drawnRows(drawn: Int32Array): DrawnRow[] {
+  const rows: DrawnRow[] = []
+  for (const { commit, cells } of textLines(drawn)) {
+    const text = String.fromCodePoint(...cells.filter((_, i) => i % 2 === 0))
+    if (commit === undefined) rows.at(-1)!.connectors.push(text)
+    else rows.push({ commit, text, connectors: [] })
+  }
+  return rows
+}
+
+const columnOf = (text: string, glyph: string): number => text.indexOf(glyph) / 2
+
+/** Reads one connector line as pairs of a column above it and a column below it. */
+function readConnector(text: string, isFromDot: (column: number) => boolean, isToDot: (column: number) => boolean): number[][] {
+  const pairs: number[][] = []
+  const cells = [...text]
+  for (let at = 0; at < cells.length; at++) {
+    const column = at >> 1
+    if (at % 2 === 1) {
+      if (cells[at] === '╲') pairs.push([column, column + 1])
+      if (cells[at] === '╱') pairs.push([column + 1, column])
+      continue
+    }
+    if (cells[at] === '│') pairs.push([column, column])
+    if (cells[at] === ' ' || cells[at] === '│') continue
+
+    const crosses: number[] = []
+    const [tops, bottoms]: [number[], number[]] = [[], []]
+    for (let end = false; !end; at += 2) {
+      const [cell = '', after] = cells.slice(at, at + 2)
+      const strokes = STROKES[cell] ?? 0
+      if (cell === '┼') crosses.push(at >> 1)
+      if (strokes & UP) tops.push(at >> 1)
+      if (strokes & DOWN) bottoms.push(at >> 1)
+      end = after !== '─'
+      expect(cell === '─' || cell === '┼' || (strokes & RIGHT) !== 0).toBe(!end)
+    }
+    at -= 2
+    // Every other cross is a line that passes, so only the one on the dot's own line can be where the lines meet.
+    const hub = tops.length === 0 ? crosses.find(isFromDot) : bottoms.length === 0 ? crosses.find(isToDot) : undefined
+    if (hub !== undefined) {
+      tops.push(hub)
+      bottoms.push(hub)
+    }
+    expect(Math.min(tops.length, bottoms.length)).toBe(1)
+    for (const top of tops) for (const bottom of bottoms) pairs.push([top, bottom])
+    for (const cross of crosses) if (cross !== hub) pairs.push([cross, cross])
+  }
+  return pairs
+}
+
+/** The pairs of a column in a row and a column in the next row that the picture joins, as sorted text. */
+function readLinks(row: DrawnRow, next: DrawnRow): string[] {
+  const from = columnOf(row.text, '●')
+  const to = columnOf(next.text, '●')
+  if (row.connectors.length === 0) {
+    const columns = Math.min(row.text.length, next.text.length)
+    return Array.from({ length: (columns + 1) >> 1 }, (_, column) => `${column} ${column}`).sort()
+  }
+
+  let paths = Array.from({ length: (row.text.length + 1) >> 1 }, (_, column) => [column, column])
+  row.connectors.forEach((text, i) => {
+    const later = row.connectors.slice(i + 1)
+    const isFromDot = (column: number) => paths.some(([start, end]) => start === from && end === column)
+    const isToDot = (column: number) =>
+      later.reduce((at, line) => readConnector(line, () => false, () => false).find(([top]) => top === at)?.[1] ?? -1, column) === to
+    const pairs = readConnector(text, isFromDot, isToDot)
+    paths = pairs.flatMap(([top, bottom]) => {
+      const starts = paths.filter(([, end]) => end === top)
+      expect(starts.length).toBeGreaterThan(0)
+      return starts.map(([start]) => [start!, bottom!])
+    })
+  })
+  return [...new Set(paths.map((path) => path.join(' ')))].sort()
+}
+
+function expectSameLinks(view: View, name: string): void {
+  const drawn = drawnRows(view.draw(0, view.rowCount))
+  const rows = unpackRows(view.rows(0, view.rowCount))
+  expect(drawn.map(({ commit }) => commit)).toEqual(rows.map(({ commit }) => commit))
+  for (let i = 0; i < rows.length; i++) {
+    const { dot, lines } = rows[i]!
+    const { text } = drawn[i]!
+    if (columnOf(text, '●') !== dot.column || text.split('●').length !== 2) throw new Error(`${name}, row ${i}: "${text}"`)
+    if (i + 1 === rows.length) break
+    const links = lines.filter((line) => line.direction === 'down' && !line.terminal)
+    const wanted = [...new Set(links.map(({ column, otherColumn }) => `${column} ${otherColumn}`))].sort()
+    const found = readLinks(drawn[i]!, drawn[i + 1]!)
+    if (found.join() !== wanted.join()) {
+      const picture = [text, ...drawn[i]!.connectors, drawn[i + 1]!.text].join('\n')
+      throw new Error(`${name}, row ${i}: wanted ${wanted}, and the picture shows ${found}\n${picture}`)
+    }
+  }
+}
+
+describe('the picture', () => {
+  test('shows the lines of the packed rows and no others', () => {
+    for (let seed = 0; seed < SEEDS; seed++) {
+      const { log, refs } = makeHistory(seed, 200)
+      const graph = load(log, refs)
+      const view = graph.view()
+      expectSameLinks(view, `Seed ${seed}`)
+      graph.free()
+    }
+  }, 60_000)
+
+  test('leads from each commit to its parents, to a cut or to a hollow dot', () => {
+    for (let seed = 0; seed < SEEDS; seed++) {
+      const { log, refs, hashes } = makeHistory(seed, 200)
+      const records = log.trimEnd().split('\n').map((line) => line.split(' ').slice(2))
+      const rowOf = new Map(hashes.map((hash, row) => [hash, row]))
+      const graph = load(log, refs)
+      const rows = drawnRows(graph.view().draw(0, hashes.length))
+      for (let row = 0; row < rows.length - 1; row++) {
+        const parents = new Set(records[row])
+        const ends: string[] = []
+        let columns = [columnOf(rows[row]!.text, '●')]
+        for (let at = row; columns.length > 0 && at + 1 < rows.length; at++) {
+          const links = readLinks(rows[at]!, rows[at + 1]!).map((link) => link.split(' ').map(Number))
+          columns = links.filter(([from]) => columns.includes(from!)).map(([, to]) => to!)
+          columns = columns.filter((column) => {
+            const glyph = rows[at + 1]!.text[column * 2]!
+            if (glyph === '│') return true
+            ends.push(glyph === '●' ? hashes[at + 1]! : glyph)
+            return false
+          })
+        }
+        const open = columns.length
+        const near = [...parents].filter((hash) => (rowOf.get(hash) ?? Infinity) - row < 30)
+        const lost = [...parents].filter((hash) => !rowOf.has(hash))
+        const known = ends.filter((end) => end.length > 1)
+        if (known.sort().join() !== near.sort().join()) throw new Error(`Seed ${seed}, row ${row}: ${known} for ${near}`)
+        expect(ends.filter((end) => end === '○').length).toBe(lost.length)
+        expect(ends.length + open).toBe(parents.size)
+      }
+      graph.free()
+    }
+  }, 60_000)
+
+  test('is the same in parts of any size', () => {
+    const { log, refs } = makeHistory(3, 700)
+    const view = load(log, refs).view()
+    const whole = [...view.draw(0, 700)]
+    for (const size of [1, 2, 7, 512]) {
+      const parts: number[] = []
+      for (let start = 0; start < 700; start += size) parts.push(...view.draw(start, Math.min(size, 700 - start)))
+      expect(parts).toEqual(whole)
+    }
+  })
+})
+
+test('draw refuses the rows that rows refuses', () => {
+  const view = load(`${'a'.repeat(40)} 1\n`).view()
+  expect(view.draw(0, 0).length).toBe(0)
+  expect(view.draw(1, 0).length).toBe(0)
+  for (const [start, count] of [[0, 2], [2, 0], [-1, 1], [0.5, 1]] as const) {
+    expect(errorOf(() => view.draw(start, count)).code).toBe('OutOfRange')
+  }
+  view.free()
+  expect(errorOf(() => view.draw(0, 1)).code).toBe('EngineFailed')
+})

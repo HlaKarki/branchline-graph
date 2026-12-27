@@ -3,7 +3,14 @@ namespace core
 
 /// A packed row is `commit, head, count` and then `count` elements of `ELEMENT_INTS` integers.
 pub const ROW_INTS: u64 = 3
+pub const ROW_COUNT: u64 = 2
 pub const ELEMENT_INTS: u64 = 8
+
+/// Places in an element. The other column is the one in the row that a line leads to.
+pub const ELEMENT_COLUMN: u64 = 1
+pub const ELEMENT_OTHER: u64 = 2
+pub const ELEMENT_COLOR: u64 = 3
+pub const ELEMENT_KIND: u64 = 7
 
 /// Bits of an element's first integer. An element with none of them is a dot.
 pub const FLAG_LINE: i32 = 1
@@ -649,7 +656,7 @@ priv fn write_row(
     at = put_element(0, NONE, dot, at, mut out)
     out[start] = here
     out[start + 1] = NONE
-    out[start + 2] = ((at - start - ROW_INTS) / ELEMENT_INTS).to_i32()
+    out[start + ROW_COUNT] = ((at - start - ROW_INTS) / ELEMENT_INTS).to_i32()
     at
 }
 
@@ -720,13 +727,13 @@ priv fn place_in(line: Line, end: i32, row: u64, sizes: Sizes, counts: [u64], sc
 
 priv fn put_element(flags: i32, other: i32, line: Line, at: u64, mut out: [i32]) -> u64 {
     out[at] = flags
-    out[at + 1] = line.place
-    out[at + 2] = other
-    out[at + 3] = NONE
+    out[at + ELEMENT_COLUMN] = line.place
+    out[at + ELEMENT_OTHER] = other
+    out[at + ELEMENT_COLOR] = NONE
     out[at + 4] = line.a
     out[at + 5] = line.b
     out[at + 6] = line.target
-    out[at + 7] = line.kind
+    out[at + ELEMENT_KIND] = line.kind
     at + ELEMENT_INTS
 }
 

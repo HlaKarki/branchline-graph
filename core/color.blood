@@ -48,7 +48,7 @@ pub fn color_rows(
             return OUT_OF_RANGE
         }
         let lane = higher_lane(packed[at], NONE, layout_index)
-        let count = packed[at + 2]
+        let count = packed[at + ROW_COUNT]
         let first = at + ROW_INTS
         if lane < 0 || count < 0 || count.to_u64() > (words - first) / ELEMENT_INTS {
             return OUT_OF_RANGE
@@ -60,7 +60,7 @@ pub fn color_rows(
             if line_lane < 0 {
                 return OUT_OF_RANGE
             }
-            packed[element + 3] = lane_color(line_lane.to_u32(), head_layout, head_color)
+            packed[element + ELEMENT_COLOR] = lane_color(line_lane.to_u32(), head_layout, head_color)
         }
         at = first + count.to_u64() * ELEMENT_INTS
     }

@@ -1,0 +1,286 @@
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import manifest from '../package.json' with { type: 'json' }
+import { colorOf } from '../src/index.js'
+
+// Starting Node takes seconds on a busy machine, and a test starts it up to 14 times.
+const TIME_LIMIT = 60_000
+setDefaultTimeout(2 * TIME_LIMIT)
+
+const golden = (name: string): string => fileURLToPath(new URL(`golden/${name}`, import.meta.url))
+const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url))
+const node = ['node', cli]
+const native = [fileURLToPath(new URL('../../build/branchline-graph', import.meta.url))]
+
+// NO_COLOR and FORCE_COLOR from the terminal that runs the tests must not reach the command.
+const { NO_COLOR: _, FORCE_COLOR: __, ...env } = process.env
+
+interface Result {
+  code: number | null
+  out: string
+  err: string
+}
+
+type Input = Blob | ReadableStream<Uint8Array> | 'ignore'
+
+async function run(cmd: string[], stdin: Input, extra: Record<string, string> = {}): Promise<Result> {
+  const child = Bun.spawn(cmd, { stdin, stdout: 'pipe', stderr: 'pipe', env: { ...env, ...extra }, timeout: TIME_LIMIT })
+  const [out, err] = await Promise.all([child.stdout, child.stderr].map((stream) => new Response(stream).text()))
+  await child.exited
+  return { code: child.exitCode, out: out!, err: err! }
+}
+
+/** Runs a shell line with every stream on a terminal, and returns what the terminal shows. */
+async function runInTerminal(line: string, args: string[], extra: Record<string, string> = {}): Promise<Result> {
+  let out = ''
+  const decoder = new TextDecoder()
+  const child = Bun.spawn(['sh', '-c', line, 'sh', ...args], {
+    env: { ...env, TERM: 'xterm-256color', ...extra },
+    timeout: TIME_LIMIT,
+    terminal: { cols: 80, rows: 24, data: (_, data) => void (out += decoder.decode(data, { stream: true })) },
+  })
+  await child.exited
+  child.terminal?.close()
+  return { code: child.exitCode, out: out.replaceAll('\r\n', '\n'), err: '' }
+}
+
+const HISTORIES = [
+  { name: 'small', refs: true },
+  { name: 'long', refs: true },
+  { name: 'newest', refs: false },
+]
+
+const hashOf = (n: number): string => n.toString(16).padStart(40, '0')
+const logOf = (name: string): Blob => Bun.file(golden(`${name}.records`))
+const textOf = (name: string): Promise<string> => Bun.file(golden(`${name}.txt`)).text()
+const refsArgs = ({ name, refs }: { name: string; refs: boolean }): string[] => (refs ? ['--refs', golden(`${name}.refs`)] : [])
+
+describe('draw prints the stored text', () => {
+  for (const history of HISTORIES) {
+    test(`of ${history.name}, from Node and from the native command`, async () => {
+      const text = await textOf(history.name)
+      const args = ['draw', ...refsArgs(history)]
+      const log = logOf(history.name)
+      expect(await run([...node, ...args, '--color', 'never'], log)).toEqual({ code: 0, out: text, err: '' })
+      expect(await run([...native, ...args], log)).toEqual({ code: 0, out: text, err: '' })
+    })
+  }
+
+  test('for input in small chunks and with no line end at its end', async () => {
+    const bytes = new Uint8Array(await logOf('small').arrayBuffer()).slice(0, -1)
+    const stream = () =>
+      new ReadableStream<Uint8Array>({
+        async start(controller) {
+          for (let at = 0; at < bytes.length; at += 100) {
+            controller.enqueue(bytes.slice(at, at + 100))
+            await Bun.sleep(1)
+          }
+          controller.close()
+        },
+      })
+    const args = ['draw', '--refs', golden('small.refs')]
+    const wanted = { code: 0, out: await textOf('small'), err: '' }
+    expect(await run([...node, ...args], stream())).toEqual(wanted)
+    expect(await run([...native, ...args], stream())).toEqual(wanted)
+  })
+
+  test('for more rows than one batch, the same from both commands', async () => {
+    const lines = Array.from({ length: 3000 }, (_, i) => {
+      const parents = i % 7 === 0 ? [i + 1, i + 3] : [i + 1 + (i % 2)]
+      return `${hashOf(i)} 1 ${parents.filter((n) => n < 3000).map(hashOf).join(' ')}\n`
+    })
+    const [first, second] = await Promise.all([node, native].map((cmd) => run([...cmd, 'draw'], new Blob(lines))))
+    expect(first!.code).toBe(0)
+    expect(first!.out.match(/●/g)?.length).toBe(3000)
+    expect(second).toEqual(first!)
+  })
+})
+
+describe('--max-count', () => {
+  test('prints that many rows from the top', async () => {
+    const lines = (await textOf('small')).split('\n')
+    const third = lines.indexOf(lines.filter((line) => line.includes('●'))[2]!)
+    const args = ['draw', '--refs', golden('small.refs'), '--max-count', '3']
+    const wanted = { code: 0, out: `${lines.slice(0, third + 1).join('\n')}\n`, err: '' }
+    expect(await run([...node, ...args], logOf('small'))).toEqual(wanted)
+    expect(await run([...native, ...args], logOf('small'))).toEqual(wanted)
+  })
+
+  test('takes 0, and a number past the last row', async () => {
+    expect((await run([...node, 'draw', '--max-count=0'], logOf('newest'))).out).toBe('')
+    expect((await run([...node, 'draw', '--max-count=9999'], logOf('newest'))).out).toBe(await textOf('newest'))
+  })
+})
+
+describe('refs', () => {
+  test('of commits that are not in the input are left out', async () => {
+    const args = ['draw', '--refs', golden('long.refs')]
+    expect(await run([...node, ...args], logOf('small'))).toMatchObject({ code: 0, err: '' })
+    expect(await run([...native, ...args], logOf('small'))).toMatchObject({ code: 0, err: '' })
+  })
+
+  test('show the short name of a branch, a remote branch and a tag', async () => {
+    const text = await textOf('small')
+    expect(text).toContain(' (topic, origin/main)\n')
+    expect(text).toContain(' (tag: v1.0)\n')
+  })
+})
+
+describe('--color', () => {
+  const escapes = /\x1b\[[0-9;]*m/g
+  const draw = '"$@" < "$LOG"'
+  const extra = { LOG: golden('small.records') }
+  const args = [...node, 'draw', '--refs', golden('small.refs')]
+
+  test('auto is plain in a pipe and coloured in a terminal', async () => {
+    const plain = await textOf('small')
+    expect((await run(args, logOf('small'))).out).toBe(plain)
+    const { code, out } = await runInTerminal(draw, args, extra)
+    expect(code).toBe(0)
+    expect(out).toMatch(escapes)
+    expect(out.replaceAll(escapes, '')).toBe(plain)
+  })
+
+  test('auto is plain in a terminal with NO_COLOR, and an empty NO_COLOR does not count', async () => {
+    const plain = await textOf('small')
+    expect((await runInTerminal(draw, args, { ...extra, NO_COLOR: '1' })).out).toBe(plain)
+    expect((await runInTerminal(draw, args, { ...extra, NO_COLOR: '' })).out).toMatch(escapes)
+  })
+
+  test('always colours a pipe, with and without NO_COLOR', async () => {
+    const plain = await textOf('small')
+    const { out } = await run([...args, '--color', 'always'], logOf('small'))
+    expect(out).toMatch(escapes)
+    expect(out.replaceAll(escapes, '')).toBe(plain)
+    expect((await run([...args, '--color', 'always'], logOf('small'), { NO_COLOR: '1' })).out).toBe(out)
+  })
+
+  test('never is plain in a terminal, with and without NO_COLOR', async () => {
+    const plain = await textOf('small')
+    const never = [...args, '--color', 'never']
+    expect((await runInTerminal(draw, never, extra)).out).toBe(plain)
+    expect((await runInTerminal(draw, never, { ...extra, NO_COLOR: '1' })).out).toBe(plain)
+  })
+
+  test('takes the colour of a lane from colorOf, and leaves colour 0 to the terminal', async () => {
+    const [a, b, c] = [hashOf(1), hashOf(2), hashOf(3)]
+    const log = new Blob([`${a} 3 ${c} ${b}\n${b} 2 ${c}\n${c} 1\n`])
+    const { out } = await run([...node, 'draw', '--color', 'always'], log)
+    expect(out.split('\n')[0]).toBe('●  0000000')
+    const colors = [...out.matchAll(/\x1b\[38;2;([0-9;]+)m/g)].map((match) => match[1])
+    expect(new Set(colors)).toEqual(new Set([colorOf(2)!.join(';')]))
+  })
+})
+
+describe('a mistake prints one line and no stack trace', () => {
+  const noInput = "No input. Run: git log --date-order --format='%H %ct %P' | branchline-graph draw\n"
+  const notRecord = (line: number) => `Line ${line} is not a commit record. Expected: <hash> <commit time> <parent hashes>\n`
+
+  for (const [name, cmd] of [['Node', node], ['native', native]] as const) {
+    test(`with no pipe, from the ${name} command`, async () => {
+      expect(await runInTerminal('"$@"', [...cmd, 'draw'])).toMatchObject({ code: 2, out: noInput })
+    })
+
+    test(`for the plain output of git log, from the ${name} command`, async () => {
+      const log = new Blob([`commit ${hashOf(1)}\nAuthor: Test <test@example.com>\n\n    message\n`])
+      expect(await run([...cmd, 'draw'], log)).toEqual({ code: 1, out: '', err: notRecord(1) })
+    })
+
+    test(`for a refs file that is not there, before the ${name} command reads the input`, async () => {
+      const child = Bun.spawn([...cmd, 'draw', '--refs', '/no/such/file'], {
+        stdin: 'pipe',
+        stdout: 'pipe',
+        stderr: 'pipe',
+        env,
+        timeout: TIME_LIMIT,
+      })
+      // The input stays open until the command has stopped, so a command that waits for it runs into the time limit.
+      expect(await child.exited).toBe(1)
+      expect(await new Response(child.stderr).text()).toBe('Cannot read refs file /no/such/file\n')
+      expect(await new Response(child.stdout).text()).toBe('')
+      await child.stdin.end()
+    })
+
+    test(`for a refs file with a bad line, from the ${name} command`, async () => {
+      const err = 'Line 1 of the refs is not a ref. Expected: <hash> <full ref name>\n'
+      expect(await run([...cmd, 'draw', '--refs', cli], logOf('small'))).toEqual({ code: 1, out: '', err })
+    })
+
+    test(`for a flag it does not know, from the ${name} command`, async () => {
+      const { code, out, err } = await run([...cmd, 'draw', '--colour', 'never'], logOf('small'))
+      expect({ code, out }).toEqual({ code: 2, out: '' })
+      expect(err).toStartWith('Unknown flag --colour. draw accepts --refs <file>, --max-count <n>')
+      expect(err.trimEnd()).not.toContain('\n')
+    })
+
+    test(`for a bad --max-count, from the ${name} command`, async () => {
+      for (const value of ['-1', '1.5', 'ten', '', '1e3', '99999999999999999999999']) {
+        const err = `--max-count takes a whole number from 0, not "${value}".\n`
+        expect(await run([...cmd, 'draw', '--max-count', value], logOf('small'))).toEqual({ code: 2, out: '', err })
+      }
+      const err = '--max-count needs a value.\n'
+      expect(await run([...cmd, 'draw', '--max-count'], logOf('small'))).toEqual({ code: 2, out: '', err })
+    })
+
+    test(`for a wrong or missing command, from the ${name} command`, async () => {
+      const wrong = { code: 2, out: '', err: 'Unknown command paint. Run: branchline-graph draw\n' }
+      expect(await run([...cmd, 'paint'], logOf('small'))).toEqual(wrong)
+      const missing = { code: 2, out: '', err: 'No command. Run: branchline-graph draw\n' }
+      expect(await run([...cmd], logOf('small'))).toEqual(missing)
+    })
+
+    test(`but a pipe that closes early is no mistake for the ${name} command`, async () => {
+      const log = Array.from({ length: 40_000 }, (_, i) => `${hashOf(i)} 1 ${hashOf(i + 1)}\n`)
+      const line = '{ "$@"; echo "exit $?" >&2; } | head -40'
+      const { out, err } = await run(['sh', '-c', line, 'sh', ...cmd, 'draw'], new Blob(log))
+      expect(err).toBe('exit 0\n')
+      expect(out.trimEnd().split('\n').length).toBe(40)
+    })
+
+    test(`for a bad line with much input after it, from the ${name} command`, async () => {
+      const log = new Blob([await logOf('small').text(), 'not a record\n'.repeat(1_000_000)])
+      expect(await run([...cmd, 'draw'], log)).toEqual({ code: 1, out: '', err: notRecord(14) })
+    })
+  }
+
+  test('for a bad --color', async () => {
+    const wanted = { code: 2, out: '', err: '--color takes auto, always or never, not "red".\n' }
+    expect(await run([...node, 'draw', '--color', 'red'], logOf('small'))).toEqual(wanted)
+  })
+})
+
+describe('help', () => {
+  test('goes to standard output and shows both git lines', async () => {
+    for (const args of [['--help'], ['draw', '--help'], ['-h']]) {
+      const { code, out, err } = await run([...node, ...args], 'ignore')
+      expect({ code, err }).toEqual({ code: 0, err: '' })
+      expect(out).toContain("git log --all --date-order --format='%H %ct %P' | branchline-graph draw")
+      expect(out).toContain('git for-each-ref --format=')
+      for (const flag of ['--refs', '--max-count', '--color', '--help', '--version']) expect(out).toContain(flag)
+    }
+  })
+
+  test('shows a git for-each-ref line that gives the commit of an annotated tag', async () => {
+    const { out } = await run([...node, '--help'], 'ignore')
+    const line = out.split('\n').find((text) => text.includes('git for-each-ref'))!.trim().replace(/ > \S+$/, '')
+    const script = `
+      git init -q -b main "$REPO" && cd "$REPO" || exit 1
+      git commit -q --allow-empty -m one && git tag -f light && git tag -f -a -m one annotated || exit 1
+      echo refs:
+      git rev-parse HEAD
+      ${line}`
+    const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't' }
+    const config = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
+    const REPO = join(tmpdir(), 'branchline-graph-tag-test')
+    const listed = await run(['sh', '-c', script], 'ignore', { ...who, ...config, REPO })
+    expect(listed.code).toBe(0)
+    const [commit, ...refs] = listed.out.split('refs:\n')[1]!.trimEnd().split('\n')
+    expect(refs).toEqual([`${commit} refs/heads/main`, `${commit} refs/tags/annotated`, `${commit} refs/tags/light`])
+  })
+
+  test('--version prints the version of the package', async () => {
+    expect(await run([...node, '--version'], 'ignore')).toEqual({ code: 0, out: `${manifest.version}\n`, err: '' })
+  })
+})

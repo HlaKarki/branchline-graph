@@ -2,7 +2,7 @@ namespace wasm
 
 @export("bg_abi")
 pub fn bg_abi() -> u32 {
-    2
+    3
 }
 
 @export("bg_fill")
@@ -208,6 +208,11 @@ pub fn bg_color_rows(
     head_color: [i32]
 ) -> i64 {
     core.color_rows(mut packed, words, layout_index, head_nodes, head_layout, head_color)
+}
+
+@export("bg_draw_cells")
+pub fn bg_draw_cells(packed: [i32], words: u64, mut scratch: [i32], mut cells: [i32], mut need: [u64]) -> i64 {
+    draw.draw_cells(packed, words, mut scratch, mut cells, mut need)
 }
 
 @export("bg_sample_widths")

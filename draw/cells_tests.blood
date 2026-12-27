@@ -1,0 +1,456 @@
+namespace draw
+
+@budget(max_heap_allocs: 0)
+priv fn draw_cells_checked(
+    packed: [i32],
+    words: u64,
+    mut scratch: [i32],
+    mut cells: [i32],
+    mut need: [u64]
+) -> i64 {
+    draw_cells(packed, words, mut scratch, mut cells, mut need)
+}
+
+const UP: i32 = core.FLAG_LINE
+const DOWN: i32 = core.FLAG_LINE + core.FLAG_DOWN
+const CUT: i32 = core.FLAG_ARROW + core.FLAG_TERMINAL
+const USUAL: i32 = 0
+const NOT_LOADED: i32 = core.EDGE_NOT_LOADED.to_i32()
+
+priv struct Rows {
+    packed: [i32; 600]
+    words: u64
+}
+
+priv fn new_rows() -> Rows {
+    Rows { packed: [0; 600], words: 0 }
+}
+
+/// Adds a row of `flags, column, other column, colour, kind` elements. The dot comes last, and it has the flags 0.
+priv fn put_row(mut rows: Rows, commit: i32, elements: [[i32; 5]]) {
+    let at = rows.words
+    rows.packed[at] = commit
+    rows.packed[at + 1] = core.NONE
+    rows.packed[at + 2] = elements.len().to_i32()
+    at += core.ROW_INTS
+    for element in elements {
+        rows.packed[at] = element[0]
+        rows.packed[at + 1] = element[1]
+        rows.packed[at + 2] = element[2]
+        rows.packed[at + 3] = element[3]
+        for field in 4..core.ELEMENT_INTS {
+            rows.packed[at + field] = core.NONE
+        }
+        rows.packed[at + core.ELEMENT_KIND] = element[4]
+        at += core.ELEMENT_INTS
+    }
+    rows.words = at
+}
+
+priv struct Drawn {
+    cells: [i32; 1200]
+    length: u64
+}
+
+priv fn draw_all(rows: Rows) -> Drawn {
+    let scratch: [i32; 1200] = [99; 1200]
+    let need: [u64; 2] = [99, 99]
+    let drawn = Drawn { cells: [99; 1200], length: 0 }
+    let written = draw_cells_checked(rows.packed, rows.words, mut scratch, mut drawn.cells, mut need)
+    assert written >= 0
+    drawn.length = written.to_u64()
+    drawn
+}
+
+/// One line per text line, with a `|` where it ends so that no blank cell goes unseen.
+priv fn picture(rows: Rows) -> str fails { std.Malformed } {
+    let drawn = draw_all(rows)
+    let text = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < drawn.length {
+        let count = drawn.cells[at + 1].to_u64()
+        at += LINE_INTS
+        for _ in 0..count {
+            let _ = text.push_scalar(drawn.cells[at].to_u32())
+            at += CELL_INTS
+        }
+        text.push_str("|\n")
+    }
+    text.to_str()?
+}
+
+test "a chain of 3 commits draws one dot per row in column 0" {
+    let rows = new_rows()
+    put_row(mut rows, 0, [[DOWN, 0, 0, 5, USUAL], [0, 0, core.NONE, 5, core.NONE]])
+    put_row(mut rows, 1, [[UP, 0, 0, 5, USUAL], [DOWN, 0, 0, 5, USUAL], [0, 0, core.NONE, 5, core.NONE]])
+    put_row(mut rows, 2, [[UP, 0, 0, 5, USUAL], [0, 0, core.NONE, 5, core.NONE]])
+    let drawn = draw_all(rows)
+    assert drawn.cells[..drawn.length] == [0, 1, 0x25CF, 5, 1, 1, 0x25CF, 5, 2, 1, 0x25CF, 5]
+}
+
+priv fn merge_rows() -> Rows {
+    let rows = new_rows()
+    put_row(mut rows, 7, [[DOWN, 0, 0, 1, USUAL], [DOWN, 0, 1, 2, USUAL], [0, 0, core.NONE, 1, core.NONE]])
+    put_row(
+        mut rows,
+        8,
+        [
+            [DOWN, 0, 0, 1, USUAL],
+            [UP, 0, 0, 1, USUAL],
+            [DOWN, 1, 0, 2, USUAL],
+            [UP, 1, 0, 2, USUAL],
+            [0, 1, core.NONE, 2, core.NONE]
+        ]
+    )
+    put_row(mut rows, 9, [[UP, 0, 0, 1, USUAL], [UP, 0, 1, 2, USUAL], [0, 0, core.NONE, 1, core.NONE]])
+    rows
+}
+
+test "a merge draws 2 lanes and a connector line on each side" {
+    assert picture(merge_rows())? == "●|\n├─╮|\n│ ●|\n├─╯|\n●|\n"
+}
+
+test "a connector line has no commit, and each cell has the colour of the line it draws" {
+    let drawn = draw_all(merge_rows())
+    assert drawn.cells[..4] == [7, 1, 0x25CF, 1]
+    assert drawn.cells[4..12] == [core.NONE, 3, 0x251C, 1, 0x2500, 2, 0x256E, 2]
+    assert drawn.cells[12..20] == [8, 3, 0x2502, 1, 0x20, 0, 0x25CF, 2]
+}
+
+test "a commit with 3 parents draws 3 ends" {
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [[DOWN, 0, 0, 1, USUAL], [DOWN, 0, 2, 3, USUAL], [DOWN, 0, 1, 2, USUAL], [0, 0, core.NONE, 1, core.NONE]]
+    )
+    put_row(
+        mut rows,
+        1,
+        [[UP, 0, 0, 1, USUAL], [UP, 1, 0, 2, USUAL], [UP, 2, 0, 3, USUAL], [0, 2, core.NONE, 3, core.NONE]]
+    )
+    assert picture(rows)? == "●|\n├─┬─╮|\n╵ ╵ ●|\n"
+    let drawn = draw_all(rows)
+    assert drawn.cells[4..16] == [core.NONE, 5, 0x251C, 1, 0x2500, 2, 0x252C, 2, 0x2500, 3, 0x256E, 3]
+}
+
+test "a line that joins a dot far away crosses the lines between them" {
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [
+            [DOWN, 0, 0, 1, USUAL],
+            [DOWN, 1, 1, 2, USUAL],
+            [DOWN, 2, 2, 3, USUAL],
+            [DOWN, 3, 0, 4, USUAL],
+            [0, 3, core.NONE, 4, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        1,
+        [
+            [UP, 0, 0, 1, USUAL],
+            [UP, 0, 3, 4, USUAL],
+            [UP, 1, 1, 2, USUAL],
+            [UP, 2, 2, 3, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    assert picture(rows)? == "╷ ╷ ╷ ●|\n├─┼─┼─╯|\n● ╵ ╵|\n"
+    let drawn = draw_all(rows)
+    let line = drawn.cells[2 + 7 * 2..][..2 + 7 * 2]
+    assert line == [core.NONE, 7, 0x251C, 1, 0x2500, 4, 0x253C, 2, 0x2500, 4, 0x253C, 3, 0x2500, 4, 0x256F, 4]
+}
+
+test "lines that move one column to the left or to the right draw diagonals" {
+    let left = new_rows()
+    put_row(mut left, 0, [[DOWN, 1, 0, 2, USUAL], [DOWN, 2, 1, 3, USUAL], [0, 0, core.NONE, 1, core.NONE]])
+    put_row(mut left, 1, [[UP, 0, 1, 2, USUAL], [UP, 1, 2, 3, USUAL], [0, 2, core.NONE, 4, core.NONE]])
+    assert picture(left)? == "● ╷ ╷|\n ╱ ╱|\n╵ ╵ ●|\n"
+
+    let right = new_rows()
+    put_row(mut right, 0, [[DOWN, 0, 1, 2, USUAL], [DOWN, 1, 2, 3, USUAL], [0, 2, core.NONE, 1, core.NONE]])
+    put_row(mut right, 1, [[UP, 1, 0, 2, USUAL], [UP, 2, 1, 3, USUAL], [0, 0, core.NONE, 4, core.NONE]])
+    assert picture(right)? == "╷ ╷ ●|\n ╲ ╲|\n● ╵ ╵|\n"
+}
+
+test "a line that moves 2 columns takes 2 connector lines" {
+    let rows = new_rows()
+    put_row(mut rows, 0, [[DOWN, 0, 2, 1, USUAL], [0, 0, core.NONE, 1, core.NONE]])
+    put_row(
+        mut rows,
+        1,
+        [
+            [UP + CUT, 0, 0, 5, USUAL],
+            [UP + CUT, 1, 1, 6, USUAL],
+            [UP, 2, 0, 1, USUAL],
+            [0, 2, core.NONE, 1, core.NONE]
+        ]
+    )
+    assert picture(rows)? == "●|\n ╲|\n   ╲|\n↑ ↑ ●|\n"
+}
+
+test "a merge beside another line moves that line on the same connector line" {
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [
+            [DOWN, 0, 0, 1, USUAL],
+            [DOWN, 0, 1, 2, USUAL],
+            [DOWN, 1, 2, 3, USUAL],
+            [UP, 1, 1, 3, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        1,
+        [
+            [DOWN, 0, 0, 1, USUAL],
+            [UP, 0, 0, 1, USUAL],
+            [UP, 1, 0, 2, USUAL],
+            [DOWN, 1, 0, 2, USUAL],
+            [DOWN, 2, 1, 3, USUAL],
+            [UP, 2, 1, 3, USUAL],
+            [0, 1, core.NONE, 2, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        2,
+        [
+            [UP, 0, 0, 1, USUAL],
+            [UP, 0, 1, 2, USUAL],
+            [DOWN, 1, 1, 3, USUAL],
+            [UP, 1, 2, 3, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    assert picture(rows)? == "● │|\n├─╮╲|\n│ ● │|\n├─╯╱|\n● │|\n"
+}
+
+test "2 passing lines that cross stay apart" {
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [
+            [DOWN, 0, 1, 1, USUAL],
+            [DOWN, 1, 0, 2, USUAL],
+            [DOWN, 2, 2, 3, USUAL],
+            [0, 2, core.NONE, 3, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        1,
+        [[UP, 0, 1, 2, USUAL], [UP, 1, 0, 1, USUAL], [UP, 2, 2, 3, USUAL], [0, 2, core.NONE, 3, core.NONE]]
+    )
+    assert picture(rows)? == "╷ ╷ ●|\n ╲ ╲ ╲|\n╭─┼─╯╱|\n╵ ╵ ●|\n"
+}
+
+test "a merge that fans out right above a commit where lines meet takes 2 connector lines" {
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [
+            [DOWN, 0, 0, 1, USUAL],
+            [DOWN, 1, 0, 2, USUAL],
+            [DOWN, 1, 1, 3, USUAL],
+            [0, 1, core.NONE, 2, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        1,
+        [[UP, 0, 0, 1, USUAL], [UP, 0, 1, 2, USUAL], [UP, 1, 1, 3, USUAL], [0, 0, core.NONE, 1, core.NONE]]
+    )
+    assert picture(rows)? == "╷ ●|\n│ ├─╮|\n├─╯╱|\n● ╵|\n"
+}
+
+test "a dot that makes room for a line shares its new column with one of its own lines" {
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [
+            [DOWN, 0, 0, 1, USUAL],
+            [DOWN, 1, 0, 2, USUAL],
+            [DOWN, 2, 1, 3, USUAL],
+            [DOWN, 2, 2, 4, USUAL],
+            [DOWN, 2, 3, 5, USUAL],
+            [0, 2, core.NONE, 3, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        1,
+        [
+            [UP, 0, 0, 1, USUAL],
+            [UP, 0, 1, 2, USUAL],
+            [UP, 1, 2, 3, USUAL],
+            [UP, 2, 2, 4, USUAL],
+            [UP, 3, 2, 5, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    assert picture(rows)? == "╷ ╷ ●|\n├─╯ ├─┬─╮|\n│  ╱ ╱ ╱|\n● ╵ ╵ ╵|\n"
+}
+
+test "a line that ends at a commit that is not loaded ends in a hollow dot" {
+    let rows = new_rows()
+    put_row(mut rows, 0, [[DOWN, 0, 1, 1, NOT_LOADED], [0, 0, core.NONE, 1, core.NONE]])
+    put_row(
+        mut rows,
+        1,
+        [[DOWN + CUT, 1, 1, 1, NOT_LOADED], [UP, 1, 0, 1, NOT_LOADED], [0, 0, core.NONE, 2, core.NONE]]
+    )
+    assert picture(rows)? == "●|\n ╲|\n● ○|\n"
+}
+
+test "each kind of arrow has its own form" {
+    let forms: [[i32; 2]; 8] = [
+        [DOWN + CUT, 0x2193],
+        [UP + CUT, 0x2191],
+        [DOWN + CUT + core.STYLE_DASHED, 0x21E3],
+        [UP + CUT + core.STYLE_DASHED, 0x21E1],
+        [DOWN + core.FLAG_ARROW, 0x25BC],
+        [UP + core.FLAG_ARROW, 0x25B2],
+        [DOWN + core.FLAG_ARROW + core.STYLE_DASHED, 0x25BD],
+        [UP + core.FLAG_ARROW + core.STYLE_DASHED, 0x25B3]
+    ]
+    for form in forms {
+        let rows = new_rows()
+        let style = form[0] & core.STYLE_DASHED
+        let other = if form[0] & core.FLAG_DOWN == 0 { DOWN } else { UP }
+        put_row(
+            mut rows,
+            0,
+            [[form[0], 1, 1, 1, USUAL], [other + style, 1, 1, 1, USUAL], [0, 0, core.NONE, 2, core.NONE]]
+        )
+        let drawn = draw_all(rows)
+        assert drawn.cells[..drawn.length] == [0, 3, 0x25CF, 2, 0x20, 0, form[1], 1]
+    }
+}
+
+test "a dashed line looks different wherever it goes" {
+    let dashed = core.STYLE_DASHED
+    let rows = new_rows()
+    put_row(
+        mut rows,
+        0,
+        [
+            [DOWN + dashed, 0, 0, 1, USUAL],
+            [DOWN + dashed, 1, 1, 2, USUAL],
+            [UP + dashed, 1, 1, 2, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        1,
+        [
+            [UP + dashed, 0, 0, 1, USUAL],
+            [DOWN + dashed, 0, 0, 1, USUAL],
+            [DOWN + dashed, 0, 1, 3, USUAL],
+            [DOWN + dashed, 1, 2, 2, USUAL],
+            [UP + dashed, 1, 1, 2, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    put_row(
+        mut rows,
+        2,
+        [
+            [UP + dashed, 0, 0, 1, USUAL],
+            [UP + dashed, 1, 0, 3, USUAL],
+            [UP + dashed, 2, 1, 2, USUAL],
+            [DOWN + dashed, 2, 1, 2, USUAL],
+            [0, 0, core.NONE, 1, core.NONE]
+        ]
+    )
+    put_row(mut rows, 3, [[UP + dashed, 1, 2, 2, USUAL], [0, 0, core.NONE, 1, core.NONE]])
+    assert picture(rows)? == "● ┆|\n┆ ┆|\n● ┆|\n├┄╮⋱|\n● ┆ ┆|\n   ⋰|\n● ┆|\n"
+}
+
+test "2 dots in one column with no line between them get an empty connector line" {
+    let rows = new_rows()
+    put_row(mut rows, 0, [[0, 0, core.NONE, 1, core.NONE]])
+    put_row(mut rows, 1, [[0, 0, core.NONE, 2, core.NONE]])
+    assert picture(rows)? == "●|\n|\n●|\n"
+}
+
+test "the parts of a drawing join when each part starts with the last row of the one before" {
+    let rows = merge_rows()
+    let whole = draw_all(rows)
+    let split = core.ROW_INTS + 3 * core.ELEMENT_INTS
+    let first = new_rows()
+    first.words = split + core.ROW_INTS + 5 * core.ELEMENT_INTS
+    std.slice.copy_from(mut first.packed, rows.packed[..first.words])
+    let second = new_rows()
+    second.words = rows.words - split
+    std.slice.copy_from(mut second.packed, rows.packed[split..rows.words])
+    let top = draw_all(first)
+    let bottom = draw_all(second)
+    let shared = LINE_INTS + 3 * CELL_INTS
+    assert top.cells[..top.length] == whole.cells[..top.length]
+    assert bottom.cells[shared..bottom.length] == whole.cells[top.length..whole.length]
+}
+
+test "arrays that are too small return -3 with sizes that fit" {
+    let rows = merge_rows()
+    let whole = draw_all(rows)
+    let need: [u64; 2] = [99, 99]
+    let scratch: [i32; 1200] = [99; 1200]
+    let cells: [i32; 1200] = [99; 1200]
+    assert draw_cells_checked(rows.packed, rows.words, mut scratch[..0], mut cells, mut need) == core.TOO_SMALL
+    let scratch_length = need[1]
+    assert scratch_length > 0 && scratch_length <= 1200
+    assert draw_cells_checked(rows.packed, rows.words, mut scratch[..scratch_length], mut cells[..0], mut need) == core.TOO_SMALL
+    assert need == [whole.length, scratch_length]
+    let short = whole.length - 1
+    assert draw_cells_checked(rows.packed, rows.words, mut scratch[..scratch_length], mut cells[..short], mut need) == core.TOO_SMALL
+    assert cells[short] == 99
+    let written = draw_cells_checked(
+        rows.packed,
+        rows.words,
+        mut scratch[..scratch_length],
+        mut cells[..whole.length],
+        mut need
+    )
+    assert written == whole.length.to_i64()
+    assert cells[..whole.length] == whole.cells[..whole.length]
+    assert draw_cells_checked(rows.packed, rows.words, mut scratch, mut cells, mut need[..1]) == core.TOO_SMALL
+}
+
+test "no rows draw nothing" {
+    let rows = new_rows()
+    assert draw_all(rows).length == 0
+}
+
+test "integers that are not packed rows return an error and never trap" {
+    let need: [u64; 2] = [0, 0]
+    let scratch: [i32; 1200] = [0; 1200]
+    let cells: [i32; 1200] = [0; 1200]
+    let rows = merge_rows()
+    assert draw_cells_checked(rows.packed, 601, mut scratch, mut cells, mut need) == core.OUT_OF_RANGE
+    assert draw_cells_checked(rows.packed, rows.words - 1, mut scratch, mut cells, mut need) == core.OUT_OF_RANGE
+    let refused: u64 = 0
+    for at in 0..rows.words {
+        for value in [-1i32, core.NONE, 2, 3, 7, 2147483647] {
+            let right = rows.packed[at]
+            rows.packed[at] = value
+            let result = draw_cells_checked(rows.packed, rows.words, mut scratch, mut cells, mut need)
+            rows.packed[at] = right
+            assert result >= 0 || result == core.OUT_OF_RANGE
+            if result < 0 {
+                refused += 1
+            }
+        }
+    }
+    assert refused > 100
+}

@@ -1,0 +1,283 @@
+namespace cli
+
+// The sizes here follow loader/src/graph.ts, which runs the same core functions on its own arrays.
+priv const SHORTEST_HASH_FIELD: u64 = 41
+priv const SHORTEST_REF_LINE: u64 = 43
+priv const MAX_HASH_BYTES: u64 = 32
+priv const REF_INTS: u64 = 5
+priv const ST_LEN: u64 = 8
+priv const ST_COMMITS: u64 = 0
+priv const ST_HASHES: u64 = 1
+priv const ST_LINKS: u64 = 2
+priv const ST_LINES: u64 = 3
+priv const ST_HASH_BYTES: u64 = 4
+
+// JetBrains' limits for hidden long lines, from PrintElementGeneratorImpl.kt.
+priv const LONG_EDGE: u32 = 30
+priv const VISIBLE_PART: u32 = 1
+priv const ARROW_EDGE: u32 = 2147483647
+
+/// A message for the person at the terminal, with the exit code that goes with it.
+pub struct Failure {
+    message: str
+    exit_code: u8
+}
+
+pub struct Graph {
+    seed: u64
+    commits: u64
+    st: Vec<u64>
+    keys: Vec<u8>
+    table: Vec<u32>
+    node_of_hash: Vec<i32>
+    hash_of_row: Vec<u32>
+    time: Vec<i64>
+    parent_start: Vec<u32>
+    parents: Vec<i32>
+    edge_start: Vec<u32>
+    edge_node: Vec<i32>
+    edge_kind: Vec<u8>
+    layout_index: Vec<u32>
+    head_nodes: Vec<u32>
+    head_layout: Vec<u32>
+    head_color: Vec<i32>
+}
+
+/// Arrays that the drawing functions use again for each batch of rows.
+pub struct Canvas {
+    packed: Vec<i32>
+    cells: Vec<i32>
+    scratch: Vec<i32>
+    need: [u64; 2]
+}
+
+pub fn new_graph(seed: u64) -> Graph {
+    Graph {
+        seed
+        commits: 0
+        st: Vec.filled(ST_LEN, 0)
+        keys: Vec.new()
+        table: Vec.new()
+        node_of_hash: Vec.new()
+        hash_of_row: Vec.new()
+        time: Vec.new()
+        parent_start: Vec.new()
+        parents: Vec.new()
+        edge_start: Vec.new()
+        edge_node: Vec.new()
+        edge_kind: Vec.new()
+        layout_index: Vec.new()
+        head_nodes: Vec.new()
+        head_layout: Vec.new()
+        head_color: Vec.new()
+    }
+}
+
+pub fn new_canvas() -> Canvas {
+    Canvas { packed: Vec.new(), cells: Vec.new(), scratch: Vec.new(), need: [0, 0] }
+}
+
+priv fn grow<T: std.Copy>(mut array: Vec<T>, length: u64, move value: T) {
+    if array.len() < length {
+        array.append_copy(Vec.filled(length - array.len(), move value))
+    }
+}
+
+/// Every core function returns a count, or an error code below 0 that only a mistake in this file can cause.
+priv fn count_of(result: i64, name: str) -> u64 fails { Failure } {
+    if result < 0 {
+        fail Failure { message: "The graph engine returned $result from $name.", exit_code: 1 }
+    }
+    result.to_u64()
+}
+
+/// Adds whole lines of `git log` output.
+pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
+    let added = bytes.len() / SHORTEST_HASH_FIELD + 1
+    let hashes = g.st[ST_HASHES] + added
+    let width = if g.st[ST_HASH_BYTES] == 0 { MAX_HASH_BYTES } else { g.st[ST_HASH_BYTES] }
+    grow(mut g.keys, hashes * width, 0)
+    grow(mut g.node_of_hash, hashes, 0)
+    grow(mut g.hash_of_row, g.st[ST_COMMITS] + added, 0)
+    grow(mut g.time, g.st[ST_COMMITS] + added, 0)
+    grow(mut g.parent_start, g.st[ST_COMMITS] + added + 1, 0)
+    grow(mut g.parents, g.st[ST_LINKS] + added, 0)
+    let slots = std.num.max(g.table.len(), 1)
+    while slots < 2 * hashes {
+        slots *= 2
+    }
+    if slots != g.table.len() {
+        g.table = Vec.filled(slots, 0)
+        let _ = count_of(core.rehash(g.keys, g.st, g.seed, mut g.table), "rehash")?
+    }
+    let result = core.parse_chunk(
+        bytes,
+        mut g.st,
+        mut g.keys,
+        g.seed,
+        mut g.table,
+        mut g.node_of_hash,
+        mut g.hash_of_row,
+        mut g.time,
+        mut g.parent_start,
+        mut g.parents
+    )
+    if result == core.BAD_INPUT {
+        let line = g.st[ST_LINES]
+        let message = "Line $line is not a commit record. Expected: <hash> <commit time> <parent hashes>"
+        fail Failure { message, exit_code: 1 }
+    }
+    let _ = count_of(result, "parse_chunk")?
+}
+
+/// Builds the lines and the lanes once all the records are in.
+pub fn build(mut g: Graph, refs: [u8]) fails { Failure } {
+    let n = g.st[ST_COMMITS]
+    g.commits = n
+    let not_loaded: Vec<u32> = Vec.filled(g.st[ST_HASHES] - n, 0)
+    grow(mut g.parent_start, n + 1, 0)
+    let resolved = core.resolve_parents(
+        mut g.st,
+        mut g.node_of_hash,
+        mut g.parent_start,
+        mut g.parents,
+        mut not_loaded
+    )
+    let _ = count_of(resolved, "resolve_parents")?
+    let entries = count_of(core.count_edges(g.st, g.parent_start, g.parents), "count_edges")?
+    g.edge_start = Vec.filled(n + 1, 0)
+    g.edge_node = Vec.filled(entries, 0)
+    g.edge_kind = Vec.filled(entries, 0)
+    let built = core.build_graph(
+        mut g.st,
+        g.parent_start,
+        g.parents,
+        mut g.edge_start,
+        mut g.edge_node,
+        mut g.edge_kind
+    )
+    let _ = count_of(built, "build_graph")?
+    build_lanes(mut g, refs)?
+}
+
+priv fn build_lanes(mut g: Graph, refs: [u8]) fails { Failure } {
+    let n = g.commits
+    let heads: Vec<u32> = Vec.filled(n, 0)
+    let found = core.find_heads(n, g.edge_start, g.edge_node, g.edge_kind, mut heads)
+    let head_count = count_of(found, "find_heads")?
+    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / SHORTEST_REF_LINE * REF_INTS, 0)
+    let kept = core.parse_refs(refs, mut g.st, g.keys, g.seed, g.table, g.node_of_hash, mut ref_entries)
+    if kept == core.BAD_INPUT {
+        let line = g.st[ST_LINES]
+        let message = "Line $line of the refs is not a ref. Expected: <hash> <full ref name>"
+        fail Failure { message, exit_code: 1 }
+    }
+    let ref_count = count_of(kept, "parse_refs")?
+
+    let sorted: Vec<u32> = Vec.filled(ref_count + head_count, 0)
+    let scratch: Vec<u32> = Vec.filled(ref_count, 0)
+    let need: [u64; 2] = [0, 0]
+    let ordered = core.order_heads(
+        refs,
+        mut ref_entries,
+        ref_count,
+        heads[..head_count],
+        mut sorted,
+        mut scratch,
+        mut need
+    )
+    let walked = count_of(ordered, "order_heads")?
+
+    g.layout_index = Vec.filled(n, 0)
+    g.head_nodes = Vec.filled(walked, 0)
+    g.head_layout = Vec.filled(walked, 0)
+    let stack: Vec<u32> = Vec.filled(n, 0)
+    let laid_out = core.build_layout(
+        n,
+        g.edge_start,
+        g.edge_node,
+        g.edge_kind,
+        sorted[..walked],
+        mut g.layout_index,
+        mut g.head_nodes,
+        mut g.head_layout,
+        mut stack
+    )
+    let important = count_of(laid_out, "build_layout")?
+    g.head_nodes.truncate(important)
+    g.head_layout.truncate(important)
+    g.head_color = Vec.filled(important, 0)
+    let colored = core.color_heads(refs, ref_entries, ref_count, g.head_nodes, mut g.head_color)
+    let _ = count_of(colored, "color_heads")?
+}
+
+/// Packs `count` rows from row `start` into `canvas.packed`, and returns how many integers they take.
+pub fn pack_rows(g: Graph, start: u64, count: u64, mut canvas: Canvas) -> u64 fails { Failure } {
+    loop {
+        let result = core.gen_rows(
+            g.commits,
+            g.edge_start,
+            g.edge_node,
+            g.edge_kind,
+            g.layout_index,
+            start,
+            count,
+            LONG_EDGE,
+            VISIBLE_PART,
+            ARROW_EDGE,
+            mut canvas.scratch,
+            mut canvas.packed,
+            mut canvas.need
+        )
+        let fits = canvas.need[0] <= canvas.packed.len() && canvas.need[1] <= canvas.scratch.len()
+        if result != core.TOO_SMALL || fits {
+            let words = count_of(result, "gen_rows")?
+            let colored = core.color_rows(
+                mut canvas.packed,
+                words,
+                g.layout_index,
+                g.head_nodes,
+                g.head_layout,
+                g.head_color
+            )
+            let _ = count_of(colored, "color_rows")?
+            return words
+        }
+        grow(mut canvas.packed, canvas.need[0], 0)
+        grow(mut canvas.scratch, canvas.need[1], 0)
+    }
+}
+
+/// Draws the first `words` integers of `canvas.packed` into `canvas.cells`, and returns how many integers that takes.
+pub fn draw_packed(words: u64, mut canvas: Canvas) -> u64 fails { Failure } {
+    loop {
+        let result = draw.draw_cells(
+            canvas.packed,
+            words,
+            mut canvas.scratch,
+            mut canvas.cells,
+            mut canvas.need
+        )
+        let fits = canvas.need[0] <= canvas.cells.len() && canvas.need[1] <= canvas.scratch.len()
+        if result != core.TOO_SMALL || fits {
+            return count_of(result, "draw_cells")?
+        }
+        grow(mut canvas.cells, canvas.need[0], 0)
+        grow(mut canvas.scratch, canvas.need[1], 0)
+    }
+}
+
+/// The row of a full hash, or none when that commit is not in the input.
+pub fn row_of(g: Graph, hash: [u8]) -> Option<u64> {
+    let id = core.find_hash(hash, g.st, g.keys, g.seed, g.table)
+    if id < 0 {
+        return .None
+    }
+    let row = g.node_of_hash[id.to_u64()]
+    if row < 0 { .None } else { .Some(row.to_u64()) }
+}
+
+/// Writes the hash of a row as text, and returns how many characters it has.
+pub fn write_hash_of(g: Graph, row: u64, mut out: [u8]) -> u64 fails { Failure } {
+    count_of(core.write_hash(g.hash_of_row[row].to_u64(), g.st, g.keys, mut out), "write_hash")?
+}
