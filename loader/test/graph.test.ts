@@ -2,7 +2,17 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import type { WasmArray } from '../src/array.js'
 import { Engine } from '../src/engine.js'
 import { Graph, type View } from '../src/index.js'
-import { ELEMENT_COLOR, ELEMENT_DOWN, ELEMENT_INTS, ELEMENT_UP, FLAG_LINE, ROW_INTS } from '../src/rows.js'
+import {
+  EDGE_NOT_LOADED,
+  ELEMENT_COLOR,
+  ELEMENT_DOWN,
+  ELEMENT_INTS,
+  ELEMENT_KIND,
+  ELEMENT_TARGET,
+  ELEMENT_UP,
+  FLAG_LINE,
+  ROW_INTS,
+} from '../src/rows.js'
 import { recommendedWidth } from '../src/width.js'
 import { NONE, CoreDriver, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
 
@@ -50,6 +60,8 @@ interface PackedElement {
   color: number
   up: number
   down: number
+  target: number
+  kind: number
 }
 
 function elementsOf(packed: Int32Array): { commit: number; head: number; elements: PackedElement[] }[] {
@@ -59,7 +71,14 @@ function elementsOf(packed: Int32Array): { commit: number; head: number; element
     const elements = Array.from({ length: count }, (_, i) => {
       const element = packed.subarray(at + ROW_INTS + i * ELEMENT_INTS)
       const isLine = (element[0]! & FLAG_LINE) !== 0
-      return { isLine, color: element[ELEMENT_COLOR]!, up: element[ELEMENT_UP]!, down: element[ELEMENT_DOWN]! }
+      return {
+        isLine,
+        color: element[ELEMENT_COLOR]!,
+        up: element[ELEMENT_UP]!,
+        down: element[ELEMENT_DOWN]!,
+        target: element[ELEMENT_TARGET]!,
+        kind: element[ELEMENT_KIND]!,
+      }
     })
     rows.push({ commit, head, elements })
     at += ROW_INTS + count * ELEMENT_INTS
@@ -111,8 +130,17 @@ describe('a history of 6 commits with one merge', () => {
   test('gives the dot on the row of main the colour number of its name', () => {
     const graph = load(MERGE, `${hash('a')} refs/heads/main\n${hash('c')} refs/heads/dev\n`)
     const [top] = elementsOf(graph.view().rows(0, 1))
-    expect(top?.elements.at(-1)).toEqual({ isLine: false, color: 3343801, up: 0, down: NONE })
+    expect(top?.elements.at(-1)).toMatchObject({ isLine: false, color: 3343801, up: 0, down: NONE })
   })
+})
+
+test('a line to a commit that is not loaded has the number of that commit as its target', () => {
+  const [row] = elementsOf(load(widen('a 9 1 2\nb 8\n')).view().rows(0, 2))
+  expect(row?.elements.map(({ target, kind }) => [target, kind])).toEqual([
+    [-2, EDGE_NOT_LOADED],
+    [-3, EDGE_NOT_LOADED],
+    [NONE, NONE],
+  ])
 })
 
 test('a history with refs has the lanes, heads and colours that the core test worked out by hand', () => {
