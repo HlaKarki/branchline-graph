@@ -2,9 +2,10 @@
 import { fstatSync, readFileSync } from 'node:fs'
 import { isatty } from 'node:tty'
 import { colorOf } from './color.js'
+import { CELL_INTS } from './core.js'
 import { Graph } from './graph.js'
 import { COLOR_MODES, colorBits, paletteIndex, type ColorBits, type ColorMode } from './terminal.js'
-import { CELL_INTS, textLines } from './text.js'
+import { textLines } from './text.js'
 
 interface DrawOptions {
   refs: string | undefined

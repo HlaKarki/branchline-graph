@@ -1,7 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import type { WasmArray } from '../src/array.js'
-import { Engine } from '../src/engine.js'
-import { Graph, type View } from '../src/index.js'
 import {
   EDGE_NOT_LOADED,
   ELEMENT_COLOR,
@@ -10,14 +8,17 @@ import {
   ELEMENT_KIND,
   ELEMENT_TARGET,
   ELEMENT_UP,
+  FLAG_ARROW,
   FLAG_LINE,
+  HIDDEN_LIMITS,
+  NONE,
   ROW_INTS,
-} from '../src/rows.js'
+  SHOWN_LIMITS,
+} from '../src/core.js'
+import { Engine } from '../src/engine.js'
+import { Graph, unpackRows, type View } from '../src/index.js'
 import { recommendedWidth } from '../src/width.js'
-import { NONE, CoreDriver, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
-
-const HIDDEN = [30, 1, 2 ** 31 - 1]
-const SHOWN = [1000, 250, 30]
+import { CoreDriver, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
 
 // Row 0 merges rows 1 and 2, and both of them start from row 3.
 const MERGE = widen('a 6 b c\nb 5 d\nc 4 d\nd 3 e\ne 2 f\nf 1\n')
@@ -57,6 +58,7 @@ function star(commits: number): string {
 
 interface PackedElement {
   isLine: boolean
+  isArrow: boolean
   color: number
   up: number
   down: number
@@ -70,9 +72,9 @@ function elementsOf(packed: Int32Array): { commit: number; head: number; element
     const [commit = 0, head = 0, count = 0] = packed.subarray(at, at + ROW_INTS)
     const elements = Array.from({ length: count }, (_, i) => {
       const element = packed.subarray(at + ROW_INTS + i * ELEMENT_INTS)
-      const isLine = (element[0]! & FLAG_LINE) !== 0
       return {
-        isLine,
+        isLine: (element[0]! & FLAG_LINE) !== 0,
+        isArrow: (element[0]! & FLAG_ARROW) !== 0,
         color: element[ELEMENT_COLOR]!,
         up: element[ELEMENT_UP]!,
         down: element[ELEMENT_DOWN]!,
@@ -98,7 +100,7 @@ describe('a history of 6 commits with one merge', () => {
 
   test('gives packed rows that match the core on the same edges', () => {
     const packed = load(MERGE).view().rows(0, 6)
-    const uncolored = new CoreDriver(MERGE_EDGES).rows([1, 1, 2, 1, 1, 1], HIDDEN)
+    const uncolored = new CoreDriver(MERGE_EDGES).rows([1, 1, 2, 1, 1, 1], HIDDEN_LIMITS)
     expect(packed.length).toBe(uncolored.length)
     const places = (rows: Int32Array) => elementsOf(rows).map(({ elements }) => elements.map(({ up, down }) => [up, down]))
     expect(places(packed)).toEqual(places(uncolored))
@@ -244,6 +246,27 @@ describe('a line of 35 rows gives the packed rows that the core test pins', () =
       0, 1, NONE, 2, 34, NONE, NONE, NONE,
     ])
   })
+})
+
+test.each([
+  { rows: 29, visible: [1, 28], arrows: [] },
+  { rows: 30, visible: [1, 29], arrows: [1, 29] },
+  { rows: 999, visible: [1, 998], arrows: [1, 998] },
+  { rows: 1000, visible: [1, 250, 750, 999], arrows: [1, 250, 750, 999] },
+  { rows: 1500, visible: [1, 250, 1250, 1499], arrows: [1, 250, 1250, 1499] },
+])('with long lines shown, the visible parts of a line of $rows rows end at $visible and its arrows are at $arrows', ({ rows, visible, arrows }) => {
+  const log = chain(rows + 1)
+  log[0] = `${counterHash(0)} 1 ${counterHash(rows)} ${counterHash(1)}\n`
+  const view = load(log.join('')).view()
+  view.setLongLinesHidden(false)
+  const here = elementsOf(view.rows(0, rows + 1)).slice(1, rows).map(({ commit, elements }) => {
+    const parts = elements.filter(({ isLine, up, down }) => isLine && up === 0 && down === rows)
+    return { commit, isVisible: parts.length > 0, hasArrow: parts.some(({ isArrow }) => isArrow) }
+  })
+  const shown = here.filter(({ isVisible }) => isVisible).map(({ commit }) => commit)
+  const isEnd = (row: number) => !shown.includes(row - 1) || !shown.includes(row + 1)
+  expect(shown.filter(isEnd)).toEqual(visible)
+  expect(here.filter(({ hasArrow }) => hasArrow).map(({ commit }) => commit)).toEqual(arrows)
 })
 
 test('branches with accents and mixed case take their lanes in the order that the core test pins', () => {
@@ -529,7 +552,7 @@ describe('a view', () => {
 
   test('recommends the width of the sampled rows', () => {
     const core = new CoreDriver(MERGE_EDGES)
-    expect(load(MERGE).view().recommendedWidth).toBe(recommendedWidth(core.widths(HIDDEN)))
+    expect(load(MERGE).view().recommendedWidth).toBe(recommendedWidth(core.widths(HIDDEN_LIMITS)))
   })
 
   test('recommends another width when long lines show', () => {
@@ -543,9 +566,9 @@ describe('a view', () => {
     const core = new CoreDriver(edges)
     const view = load(star(commits)).view()
     const hidden = view.recommendedWidth
-    expect(hidden).toBe(recommendedWidth(core.widths(HIDDEN)))
+    expect(hidden).toBe(recommendedWidth(core.widths(HIDDEN_LIMITS)))
     view.setLongLinesHidden(false)
-    expect(view.recommendedWidth).toBe(recommendedWidth(core.widths(SHOWN)))
+    expect(view.recommendedWidth).toBe(recommendedWidth(core.widths(SHOWN_LIMITS)))
     expect(view.recommendedWidth).toBeGreaterThan(hidden)
   })
 

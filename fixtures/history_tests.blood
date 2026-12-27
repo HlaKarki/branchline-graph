@@ -99,7 +99,7 @@ priv fn rank_of(a: Part, b: Part, lanes: [u32]) -> i64 {
     }
 }
 
-priv fn measure_disorder(graph: GraphFixture, lanes: [u32], limits: LineLimits, mut found: Disorder) {
+priv fn measure_disorder(graph: GraphFixture, lanes: [u32], limits: core.LineLimits, mut found: Disorder) {
     for row in 0..graph.node_kind.len() {
         let parts = shown_parts(graph, lanes, row, limits)
         let count = parts.len()
@@ -153,8 +153,8 @@ test "the JetBrains comparator cannot order 3 of 10000 rows of histories with ma
             }
         }
         let lanes = lanes_of(graph, heads).lanes
-        measure_disorder(graph, lanes, HIDDEN_LIMITS, mut hidden)
-        measure_disorder(graph, lanes, SHOWN_LIMITS, mut shown)
+        measure_disorder(graph, lanes, core.HIDDEN_LIMITS,mut hidden)
+        measure_disorder(graph, lanes, core.SHOWN_LIMITS,mut shown)
     }
     assert octopuses == 25
     assert hidden == Disorder { rows: 10000, unordered: 3, cyclic: 3, widest: 19 }
@@ -164,7 +164,7 @@ test "the JetBrains comparator cannot order 3 of 10000 rows of histories with ma
 test "the comparator cannot order more rows of a random graph" {
     let found = Disorder { rows: 0, unordered: 0, cyclic: 0, widest: 0 }
     for graph in random_graphs()? {
-        measure_disorder(graph, lanes_of(graph, graph_heads(graph)).lanes, HIDDEN_LIMITS, mut found)
+        measure_disorder(graph, lanes_of(graph, graph_heads(graph)).lanes, core.HIDDEN_LIMITS,mut found)
     }
     assert found == Disorder { rows: 4000, unordered: 16, cyclic: 0, widest: 12 }
 }

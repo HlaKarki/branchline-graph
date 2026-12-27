@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
 import {
   ELEMENT_COLOR,
   ELEMENT_COLUMN,
@@ -9,11 +8,13 @@ import {
   ELEMENT_TARGET,
   ELEMENT_UP,
   FLAG_LINE,
+  NONE,
   ROW_COUNT,
   ROW_INTS,
-} from '../src/rows.js'
+} from '../src/core.js'
+import { Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
 import { Random, makeHistory } from './history.js'
-import { NONE, bytesOf, wasm } from './support.js'
+import { bytesOf, wasm } from './support.js'
 
 const HISTORIES = 200
 const MOST_COMMITS = 3000

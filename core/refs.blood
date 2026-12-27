@@ -8,6 +8,9 @@ priv const REF_OFFSET: u64 = 2
 priv const REF_LEN: u64 = 3
 priv const REF_BRANCH: u64 = 4
 
+/// The bytes of the shortest line that makes a ref entry: 40 digits, a space, a name of 1 character and a line end.
+pub const SHORTEST_REF_LINE: u64 = 43
+
 // JetBrains keeps rank 5 for the current branch, which only its ref labels use.
 priv const RANK_REMOTE_MAIN: u32 = 0
 priv const RANK_REMOTE: u32 = 1
@@ -341,7 +344,9 @@ priv fn compare_refs(refs: [u8], ref_entries: [u32], by_row: bool, a: u64, b: u6
 
 /// Moves entry `order[i]` to place `i`, and leaves `order` as 0, 1, 2 and so on.
 priv fn apply_order(mut ref_entries: [u32], mut order: [u32]) {
+    // Blood takes no constant as an array length.
     let held: [u32; 5] = [0; 5]
+    assert held.len() == REF_INTS
     for start in 0..order.len() {
         for i in 0..REF_INTS {
             held[i] = ref_entries[start * REF_INTS + i]

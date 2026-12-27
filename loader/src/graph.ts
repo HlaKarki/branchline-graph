@@ -1,5 +1,21 @@
 import { WasmArray } from './array.js'
-import { BAD_INPUT, Engine, type ArrayPart } from './engine.js'
+import {
+  BAD_INPUT,
+  HIDDEN_LIMITS,
+  MAX_HASH_BYTES,
+  REF_INTS,
+  SHORTEST_HASH_FIELD,
+  SHORTEST_REF_LINE,
+  SHOWN_LIMITS,
+  ST_COMMITS,
+  ST_HASHES,
+  ST_HASH_BYTES,
+  ST_LEN,
+  ST_LINES,
+  ST_LINKS,
+  type LineLimits,
+} from './core.js'
+import { Engine, type ArrayPart } from './engine.js'
 import { EngineError } from './errors.js'
 import { textLines } from './text.js'
 import { packagedWasm } from './wasm.js'
@@ -28,7 +44,6 @@ export interface RowRange {
   end: number
 }
 
-type LineLimits = readonly [longEdge: number, visiblePart: number, arrowEdge: number]
 type EdgeList = readonly [rows: bigint, start: ArrayPart, node: ArrayPart, kind: ArrayPart]
 
 /** What a graph and its views read. None of these arrays moves after `finish`. */
@@ -49,29 +64,11 @@ interface GraphArrays {
 const DEFAULT_MAX_BYTES = 2 * 1024 ** 3
 const LARGEST_SEED = 2n ** 64n - 1n
 
-const ST_LENGTH = 8
-const ST_COMMITS = 0
-const ST_HASHES = 1
-const ST_LINKS = 2
-const ST_LINES = 3
-const ST_HASH_BYTES = 4
-
 const LINE_END = 10
-const MAX_HASH_BYTES = 32
-const MAX_HASH_CHARS = 64
-// 40 digits and the space or line end after them.
-const SHORTEST_HASH_FIELD = 41
-// 40 digits, a space, a name of 1 character and a line end.
-const SHORTEST_REF_LINE = 43
-const REF_INTS = 5
 // Arrays are sized for the worst case of the bytes parsed at once, so a big push goes in pieces.
 const PIECE_BYTES = 1024 ** 2
 
 const HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
-
-// JetBrains' limits from PrintElementGeneratorImpl.kt.
-const LONG_LINES_HIDDEN: LineLimits = [30, 1, 2 ** 31 - 1]
-const LONG_LINES_SHOWN: LineLimits = [1000, 250, 30]
 
 /** The commit graph of one repository. Make one with `Graph.begin`. */
 export class Graph {
@@ -85,7 +82,7 @@ export class Graph {
     this.commitCount = commitCount
     this.#engine = engine
     this.#arrays = arrays
-    this.#hashText = new WasmArray(engine, Uint8Array, MAX_HASH_CHARS)
+    this.#hashText = new WasmArray(engine, Uint8Array, 2 * MAX_HASH_BYTES)
   }
 
   /** Starts a graph. `root` is a number for the repository, and this version accepts it but does not use it. */
@@ -159,7 +156,7 @@ export class GraphLoader {
     this.#engine = engine
     this.#hashSeed = hashSeed
     this.#pieceBytes = pieceBytes
-    this.#st = new WasmArray(engine, BigUint64Array, ST_LENGTH)
+    this.#st = new WasmArray(engine, BigUint64Array, ST_LEN)
     this.#st.values.fill(0n)
     this.#keys = new WasmArray(engine, Uint8Array)
     this.#table = new WasmArray(engine, Uint32Array)
@@ -489,7 +486,7 @@ export class View {
   }
 
   get #limits(): LineLimits {
-    return this.#longLinesHidden ? LONG_LINES_HIDDEN : LONG_LINES_SHOWN
+    return this.#longLinesHidden ? HIDDEN_LIMITS : SHOWN_LIMITS
   }
 
   #assertOpen(): void {

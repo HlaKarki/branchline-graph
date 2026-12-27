@@ -1,16 +1,9 @@
 // Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/print/PrintElementGeneratorTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace fixtures
 
-@derive(Copy)
-priv struct LineLimits {
-    long_edge: u32
-    visible_part: u32
-    arrow_edge: u32
-}
+const USUAL_LIMITS: core.LineLimits = core.LineLimits { long_edge: 7, visible_part: 2, arrow_edge: 10 }
 
-const USUAL_LIMITS: LineLimits = LineLimits { long_edge: 7, visible_part: 2, arrow_edge: 10 }
-
-priv fn packed_rows(graph: GraphFixture, lanes: [u32], start: u64, count: u64, limits: LineLimits) -> Vec<i32> {
+priv fn packed_rows(graph: GraphFixture, lanes: [u32], start: u64, count: u64, limits: core.LineLimits) -> Vec<i32> {
     let need: [u64; 2] = [99, 99]
     let scratch: Vec<i32> = []
     let out: Vec<i32> = []
@@ -51,7 +44,7 @@ priv fn packed_rows(graph: GraphFixture, lanes: [u32], start: u64, count: u64, l
     [out[i] for i in 0..written.to_u64()]
 }
 
-priv fn element_text(name: str, limits: LineLimits) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadLine } {
+priv fn element_text(name: str, limits: core.LineLimits) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, BadLine } {
     let graph = parse_graph(read_in("elementGenerator", name)?)?
     let lanes = lanes_of(graph, graph_heads(graph)).lanes
     let n = graph.node_kind.len()
@@ -86,14 +79,14 @@ test "elementGenerator oneNode" {
 
 test "elementGenerator oneUpOneDown1" {
     provide { std.sys.Host } {
-        let limits = LineLimits { long_edge: 7, visible_part: 1, arrow_edge: 10 }
+        let limits = core.LineLimits { long_edge: 7, visible_part: 1, arrow_edge: 10 }
         assert element_text("oneUpOneDown1", limits)? == read_out("elementGenerator", "oneUpOneDown1")?
     }
 }
 
 test "elementGenerator oneUpOneDown2" {
     provide { std.sys.Host } {
-        let limits = LineLimits { long_edge: 10, visible_part: 1, arrow_edge: 10 }
+        let limits = core.LineLimits { long_edge: 10, visible_part: 1, arrow_edge: 10 }
         assert element_text("oneUpOneDown2", limits)? == read_out("elementGenerator", "oneUpOneDown2")?
     }
 }
@@ -104,11 +97,8 @@ test "elementGenerator specialElements" {
     }
 }
 
-// The limits of the two JetBrains views: long edges hidden, and long edges shown.
-const HIDDEN_LIMITS: LineLimits = LineLimits { long_edge: 30, visible_part: 1, arrow_edge: 2147483647 }
-const SHOWN_LIMITS: LineLimits = LineLimits { long_edge: 1000, visible_part: 250, arrow_edge: 30 }
-const TWO_ROW_LIMITS: LineLimits = LineLimits { long_edge: 2, visible_part: 0, arrow_edge: 2 }
-const ONE_ROW_LIMITS: LineLimits = LineLimits { long_edge: 1, visible_part: 0, arrow_edge: 1 }
+const TWO_ROW_LIMITS: core.LineLimits = core.LineLimits { long_edge: 2, visible_part: 0, arrow_edge: 2 }
+const ONE_ROW_LIMITS: core.LineLimits = core.LineLimits { long_edge: 1, visible_part: 0, arrow_edge: 1 }
 
 /// A dot has no value in `target` and `kind`.
 @derive(Copy, Eq)
@@ -167,7 +157,7 @@ priv fn own_parts(graph: GraphFixture, row: u64) -> Vec<Part> {
     parts
 }
 
-priv fn shows(part: Part, row: i32, limits: LineLimits) -> bool {
+priv fn shows(part: Part, row: i32, limits: core.LineLimits) -> bool {
     part.b - part.a < limits.long_edge.to_i32() || std.num.min(row - part.a, part.b - row) <= limits.visible_part.to_i32()
 }
 
@@ -218,7 +208,7 @@ priv fn merge_sorted(parts: Vec<Part>, lanes: [u32]) -> Vec<Part> {
     runs[0].clone()
 }
 
-priv fn shown_parts(graph: GraphFixture, lanes: [u32], row: u64, limits: LineLimits) -> Vec<Part> {
+priv fn shown_parts(graph: GraphFixture, lanes: [u32], row: u64, limits: core.LineLimits) -> Vec<Part> {
     let here = row.to_i32()
     let parts: Vec<Part> = [Part { a: here, b: core.NONE, target: core.NONE, kind: core.NONE }]
     let edges = row_edges(graph, row)
@@ -259,7 +249,7 @@ priv fn place_of(part: Part, end: i32, row: i32, parts: Vec<Part>) -> i32 {
 }
 
 /// 1 is an arrow down, 2 an arrow up, 0 none.
-priv fn arrow_of_part(part: Part, row: i32, limits: LineLimits) -> i32 {
+priv fn arrow_of_part(part: Part, row: i32, limits: core.LineLimits) -> i32 {
     if part.kind == 3 {
         return if part.b == row + 1 { 2 } else { 0 }
     }
@@ -289,7 +279,7 @@ priv fn arrow_of_part(part: Part, row: i32, limits: LineLimits) -> i32 {
 // The walk keeps its own count, so that a wrong constant in the core cannot hide.
 const WALKED_INTS: u64 = 8
 
-priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: LineLimits) -> Vec<i32> {
+priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: core.LineLimits) -> Vec<i32> {
     let n = graph.node_kind.len()
     let shown = [shown_parts(graph, lanes, row, limits) for row in 0..n]
     let words: Vec<i32> = []
@@ -344,7 +334,7 @@ priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: LineLimits) -> Ve
 test "gen_rows matches a plain walk of the JetBrains steps on seeded random graphs" {
     for graph in random_graphs()? {
         let lanes = lanes_of(graph, graph_heads(graph)).lanes
-        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS, TWO_ROW_LIMITS, ONE_ROW_LIMITS] {
+        for limits in [core.HIDDEN_LIMITS, core.SHOWN_LIMITS, TWO_ROW_LIMITS, ONE_ROW_LIMITS] {
             assert packed_rows(graph, lanes, 0, 2000, limits) == walked_rows(graph, lanes, limits)
         }
     }
@@ -353,7 +343,7 @@ test "gen_rows matches a plain walk of the JetBrains steps on seeded random grap
 test "gen_rows gives a row the same integers in every window" {
     for graph in random_graphs()? {
         let lanes = lanes_of(graph, graph_heads(graph)).lanes
-        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS] {
+        for limits in [core.HIDDEN_LIMITS, core.SHOWN_LIMITS] {
             let whole = packed_rows(graph, lanes, 0, 2000, limits)
             let row_at: Vec<u64> = [0]
             for row in 0..2000 {
@@ -373,7 +363,7 @@ test "gen_rows gives a row the same integers in every window" {
     }
 }
 
-priv fn walked_widths(graph: GraphFixture, limits: LineLimits) -> Vec<u32> {
+priv fn walked_widths(graph: GraphFixture, limits: core.LineLimits) -> Vec<u32> {
     let live: Vec<(i32, i32)> = []
     let widths: Vec<u32> = []
     let above: u32 = 0
@@ -413,7 +403,7 @@ priv fn walked_widths(graph: GraphFixture, limits: LineLimits) -> Vec<u32> {
 
 test "sample_widths matches a plain walk of the JetBrains steps on seeded random graphs" {
     for graph in random_graphs()? {
-        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS, USUAL_LIMITS, TWO_ROW_LIMITS, ONE_ROW_LIMITS] {
+        for limits in [core.HIDDEN_LIMITS, core.SHOWN_LIMITS, USUAL_LIMITS, TWO_ROW_LIMITS, ONE_ROW_LIMITS] {
             let widths: Vec<u32> = []
             let scratch: Vec<i32> = []
             let need: [u64; 2] = [99, 99]

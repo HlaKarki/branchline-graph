@@ -1,15 +1,5 @@
 namespace cli
 
-// 40 digits and the space or line end after them.
-priv const SHORTEST_HASH_FIELD: u64 = 41
-// 40 digits, a space, a name of 1 character and a line end.
-priv const SHORTEST_REF_LINE: u64 = 43
-
-// JetBrains' limits for hidden long lines, from PrintElementGeneratorImpl.kt.
-priv const LONG_EDGE: u32 = 30
-priv const VISIBLE_PART: u32 = 1
-priv const ARROW_EDGE: u32 = 2147483647
-
 /// A message for the person at the terminal, with the exit code that goes with it.
 pub struct Failure {
     message: str
@@ -101,7 +91,7 @@ priv fn count_of(result: i64, name: str) -> u64 fails { Failure } {
 
 /// Adds whole lines of `git log` output.
 pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
-    let added = bytes.len() / SHORTEST_HASH_FIELD + 1
+    let added = bytes.len() / core.SHORTEST_HASH_FIELD + 1
     let hashes = g.st[core.ST_HASHES] + added
     let width = if g.st[core.ST_HASH_BYTES] == 0 { core.MAX_HASH_BYTES } else { g.st[core.ST_HASH_BYTES] }
     grow(mut g.keys, hashes * width, 0)
@@ -176,7 +166,7 @@ pub fn build_lanes(mut g: Graph, refs: [u8]) fails { Failure } {
     let heads: Vec<u32> = Vec.filled(n, 0)
     let found = core.find_heads(n, g.edge_start, g.edge_node, g.edge_kind, mut heads)
     let head_count = count_of(found, "find_heads")?
-    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / SHORTEST_REF_LINE * core.REF_INTS, 0)
+    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / core.SHORTEST_REF_LINE *core.REF_INTS, 0)
     let kept = core.parse_refs(refs, mut g.st, g.keys, g.seed, g.table, g.node_of_hash, mut ref_entries)
     if kept == core.BAD_INPUT {
         let line = g.st[core.ST_LINES]
@@ -233,9 +223,9 @@ pub fn pack_rows(g: Graph, start: u64, count: u64, mut canvas: Canvas) -> u64 fa
             g.layout_index,
             start,
             count,
-            LONG_EDGE,
-            VISIBLE_PART,
-            ARROW_EDGE,
+            core.HIDDEN_LIMITS.long_edge,
+            core.HIDDEN_LIMITS.visible_part,
+            core.HIDDEN_LIMITS.arrow_edge,
             mut canvas.scratch,
             mut canvas.packed,
             mut canvas.need

@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
+import { HIDDEN_LIMITS, NONE } from '../src/core.js'
 import { Graph, unpackRows } from '../src/index.js'
-import { NONE, CoreDriver, bytesOf, wasm, widen } from './support.js'
-
-const NO_ARROWS = [30, 1, 2 ** 31 - 1]
+import { CoreDriver, bytesOf, wasm, widen } from './support.js'
 
 test('unpackRows gives each commit of a history its dot and its lines', () => {
   const loader = Graph.begin(0, { wasm })
@@ -24,7 +23,6 @@ test('unpackRows gives each commit of a history its dot and its lines', () => {
   expect(rows[5]?.lines).toEqual([{ ...line, column: 0, otherColumn: 0, direction: 'up', color: 0 }])
 })
 
-// The core writes these rows, so a layout constant that changes there and not in rows.ts fails here.
 test('unpackRows reads every flag that the core writes', () => {
   // The commits 800, 900 and 700 are not in the graph, so their lines end in an arrow.
   const core = new CoreDriver({
@@ -35,7 +33,7 @@ test('unpackRows reads every flag that the core writes', () => {
   const line = { arrow: false, terminal: false, color: NONE, highlighted: false } as const
   const end = { ...line, arrow: true, terminal: true } as const
   const row = { head: NONE, dot: { column: 0, color: NONE, highlighted: false } }
-  expect(unpackRows(core.rows([1, 1, 1], NO_ARROWS))).toEqual([
+  expect(unpackRows(core.rows([1, 1, 1], HIDDEN_LIMITS))).toEqual([
     {
       ...row,
       commit: 0,

@@ -42,7 +42,7 @@ priv fn long_line_history() -> str {
     text
 }
 
-priv fn colored_rows(graph: GraphFixture, start: u64, count: u64, limits: LineLimits) -> Vec<i32> {
+priv fn colored_rows(graph: GraphFixture, start: u64, count: u64, limits: core.LineLimits) -> Vec<i32> {
     let lanes = lanes_of(graph, [0]).lanes
     let rows = packed_rows(graph, lanes, start, count, limits)
     let words = rows.len()
@@ -60,16 +60,16 @@ priv fn checksum(values: [i32]) -> i32 {
 
 test "a line of 35 rows gives the packed rows that the loader test expects" {
     let graph = build_commits(parse_commits(long_line_history())?)
-    let hidden = colored_rows(graph, 0, 37, HIDDEN_LIMITS)
+    let hidden = colored_rows(graph, 0, 37, core.HIDDEN_LIMITS)
     assert hidden.len() == 1031
     assert checksum(hidden) == 191867711
-    assert colored_rows(graph, 1, 1, HIDDEN_LIMITS).view_of() == LONG_HIDDEN_ROW_1
-    assert colored_rows(graph, 34, 1, HIDDEN_LIMITS).view_of() == LONG_HIDDEN_ROW_34
-    let shown = colored_rows(graph, 0, 37, SHOWN_LIMITS)
+    assert colored_rows(graph, 1, 1, core.HIDDEN_LIMITS).view_of() == LONG_HIDDEN_ROW_1
+    assert colored_rows(graph, 34, 1, core.HIDDEN_LIMITS).view_of() == LONG_HIDDEN_ROW_34
+    let shown = colored_rows(graph, 0, 37, core.SHOWN_LIMITS)
     assert shown.len() == 1543
     assert checksum(shown) == 1607390783
-    assert colored_rows(graph, 1, 1, SHOWN_LIMITS).view_of() == LONG_SHOWN_ROW_1
-    assert colored_rows(graph, 34, 1, SHOWN_LIMITS).view_of() == LONG_SHOWN_ROW_34
+    assert colored_rows(graph, 1, 1, core.SHOWN_LIMITS).view_of() == LONG_SHOWN_ROW_1
+    assert colored_rows(graph, 34, 1, core.SHOWN_LIMITS).view_of() == LONG_SHOWN_ROW_34
 }
 
 test "branch names with accents and mixed case walk in the order that the loader test expects" {

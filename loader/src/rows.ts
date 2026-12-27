@@ -1,3 +1,5 @@
+import { ELEMENT_INTS, FLAG_ARROW, FLAG_DOWN, FLAG_LINE, FLAG_TERMINAL, ROW_INTS, STYLE_DASHED } from './core.js'
+
 export interface Dot {
   column: number
   color: number
@@ -25,22 +27,7 @@ export interface Row {
   lines: Line[]
 }
 
-// The numbers belong to core/rows.blood and core/build.blood, and the tests of the loader fail when they differ.
-export const ROW_INTS = 3
-export const ROW_COUNT = 2
-export const ELEMENT_INTS = 8
-export const ELEMENT_COLUMN = 1
-export const ELEMENT_COLOR = 3
-export const ELEMENT_UP = 4
-export const ELEMENT_DOWN = 5
-export const ELEMENT_TARGET = 6
-export const ELEMENT_KIND = 7
-export const EDGE_NOT_LOADED = 2
-export const FLAG_LINE = 1
-export const FLAG_DOWN = 2
-const FLAG_ARROW = 4
-const FLAG_TERMINAL = 8
-const STYLE_SHIFT = 4
+// The core does not write this bit yet.
 const FLAG_HIGHLIGHTED = 64
 const STYLES = ['solid', 'dashed', 'dotted'] as const
 
@@ -63,7 +50,7 @@ export function unpackRows(packed: Int32Array): Row[] {
         column,
         otherColumn,
         direction: (flags & FLAG_DOWN) !== 0 ? 'down' : 'up',
-        style: STYLES[(flags >> STYLE_SHIFT) & 3] ?? 'solid',
+        style: STYLES[(flags / STYLE_DASHED) & 3] ?? 'solid',
         arrow: (flags & FLAG_ARROW) !== 0,
         terminal: (flags & FLAG_TERMINAL) !== 0,
         color,

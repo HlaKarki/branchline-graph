@@ -12,6 +12,10 @@ pub const ST_HASH_BYTES: u64 = 4
 priv const EMPTY_HASH: [u8; 32] = [0; 32]
 pub const MAX_HASH_BYTES: u64 = EMPTY_HASH.len()
 
+/// The bytes of the shortest hash in a log: 40 digits and the space or line end after them.
+pub const SHORTEST_HASH_FIELD: u64 = 41
+
+/// Adds one commit per line of `<hash> <commit time> <parent hashes>`. A time that is missing or does not fit reads as 0.
 /// The last line counts as complete with or without a line end, so cut a chunk only after a line end.
 /// `seed` places the hashes in `table`, so every function that reads one table needs the same seed.
 /// Pick it at random for each graph, or a made-up repository can put all its hashes in one place and make this slow.

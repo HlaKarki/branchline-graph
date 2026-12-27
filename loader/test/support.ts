@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { WasmArray } from '../src/array.js'
+import type { LineLimits } from '../src/core.js'
 import { Engine } from '../src/engine.js'
 import { EngineError } from '../src/errors.js'
 
@@ -8,7 +9,6 @@ export const TIME_LIMIT = 60_000
 // Only the direct child is stopped, so a shell line has to exec the command.
 export const LIMIT = { timeout: TIME_LIMIT, killSignal: 'SIGKILL' } as const
 
-export const NONE = -(2 ** 31)
 export const wasm = new WebAssembly.Module(readFileSync(new URL('../graph.wasm', import.meta.url)))
 
 export function bytesOf(text: string): Uint8Array {
@@ -57,7 +57,7 @@ export class CoreDriver {
     ]
   }
 
-  widths(limits: number[]): Uint32Array {
+  widths(limits: LineLimits): Uint32Array {
     const widths = new WasmArray(this.engine, Uint32Array)
     const scratch = new WasmArray(this.engine, Int32Array)
     const need = new WasmArray(this.engine, BigUint64Array, 2)
@@ -67,7 +67,7 @@ export class CoreDriver {
     return widths.values.slice(0, count)
   }
 
-  rows(lanes: number[], limits: number[]): Int32Array {
+  rows(lanes: number[], limits: LineLimits): Int32Array {
     const layout = this.#array(lanes, Uint32Array)
     const packed = new WasmArray(this.engine, Int32Array)
     const scratch = new WasmArray(this.engine, Int32Array)

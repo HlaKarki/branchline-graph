@@ -1,9 +1,9 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import { ELEMENT_DOWN, ELEMENT_INTS, ELEMENT_UP, FLAG_DOWN, FLAG_LINE, NONE, ROW_COUNT, ROW_INTS } from '../src/core.js'
 import { Engine } from '../src/engine.js'
 import { EngineError, Graph } from '../src/index.js'
-import { ELEMENT_DOWN, ELEMENT_INTS, ELEMENT_UP, FLAG_DOWN, FLAG_LINE, ROW_COUNT, ROW_INTS } from '../src/rows.js'
 import { Random, makeHistory } from './history.js'
-import { NONE, bytesOf, wasm } from './support.js'
+import { bytesOf, wasm } from './support.js'
 
 const INPUTS = 2000
 // A busy machine can take ten times as long, so this only guards against a hang.

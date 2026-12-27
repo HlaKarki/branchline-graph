@@ -1,4 +1,5 @@
 import type { WasmArray } from './array.js'
+import { TOO_SMALL } from './core.js'
 import { EngineError } from './errors.js'
 
 type WasmFunction = (...args: (number | bigint)[]) => number | bigint | undefined
@@ -26,9 +27,6 @@ export interface SizedArrays {
 
 /** Raise this and `bg_abi` together when the loader could misread, or lack a function in, an older graph.wasm. */
 export const ABI_VERSION = 3
-
-export const BAD_INPUT = -1
-const TOO_SMALL = -3
 
 const MAX_WASM_BYTES = 2 ** 32 - 1
 
