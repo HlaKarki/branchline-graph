@@ -482,5 +482,13 @@ function isCount(value: number): boolean {
 }
 
 function outOfRange(rule: string, value: unknown): EngineError {
-  return new EngineError('OutOfRange', `${rule}, not ${String(value)}.`)
+  return new EngineError('OutOfRange', `${rule}, not ${textOf(value)}.`)
+}
+
+function textOf(value: unknown): string {
+  try {
+    return String(value)
+  } catch {
+    return `a value of type ${typeof value}`
+  }
 }

@@ -68,11 +68,7 @@ function assertColumns({ words, starts }: Packed): void {
   }
 }
 
-/**
- * A line has the colour of its end in the higher lane, and rows show no lane numbers, so the heads and dots have to tell.
- * A line to a commit of another head comes from the higher lane. The dots of one head show their lane number as their
- * colour, except in its first and lowest lane.
- */
+// Rows carry no lane numbers, so infer from heads and dot colours which end is in the higher lane.
 function lineColor(rows: Row[], up: number, down: number): number {
   if (up === NONE || down === NONE) return rows[up === NONE ? down : up]!.dot.color
   const [above, below] = [rows[up]!, rows[down]!]

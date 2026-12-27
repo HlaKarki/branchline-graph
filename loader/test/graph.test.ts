@@ -284,6 +284,37 @@ describe('bad input', () => {
       expect(error.cause).toBeInstanceOf(Error)
     }
   })
+
+  test('begin does not blame the wasm option when the file in the package cannot start', () => {
+    const cause = new RangeError('Out of memory')
+    const { Instance } = WebAssembly
+    WebAssembly.Instance = class extends Instance {
+      constructor(module: WebAssembly.Module) {
+        super(module)
+        throw cause
+      }
+    }
+    try {
+      const error = errorOf(() => Graph.begin())
+      expect(error).toMatchObject({ code: 'EngineFailed', message: 'Cannot start graph.wasm: Out of memory' })
+      expect(error.cause).toBe(cause)
+    } finally {
+      WebAssembly.Instance = Instance
+    }
+  })
+
+  test('begin refuses a value that has no text form', () => {
+    const value: unknown = Object.create(null)
+    for (const run of [
+      () => Graph.begin(value as number, { wasm }),
+      () => Graph.begin(0, { wasm, maxBytes: value as number }),
+      () => Graph.begin(0, { wasm, hashSeed: value as bigint }),
+    ]) {
+      const error = errorOf(run)
+      expect(error.code).toBe('OutOfRange')
+      expect(error.message).toEndWith(', not a value of type object.')
+    }
+  })
 })
 
 test('push and finish after finish throw, and the graph still works', () => {

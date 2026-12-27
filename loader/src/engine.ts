@@ -32,12 +32,22 @@ const TOO_SMALL = -3
 
 const MAX_WASM_BYTES = 2 ** 32 - 1
 
-function instantiate(wasm: WebAssembly.Module | BufferSource): WebAssembly.Instance {
+function compile(wasm: WebAssembly.Module | BufferSource): WebAssembly.Module {
+  if (wasm instanceof WebAssembly.Module) return wasm
   try {
-    return new WebAssembly.Instance(wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm), {})
+    return new WebAssembly.Module(wasm)
   } catch (cause) {
     const message = 'Cannot start graph.wasm. The wasm option takes the bytes of the file or its compiled module.'
     throw new EngineError('EngineFailed', message, { cause })
+  }
+}
+
+function instantiate(module: WebAssembly.Module): WebAssembly.Instance {
+  try {
+    return new WebAssembly.Instance(module, {})
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    throw new EngineError('EngineFailed', `Cannot start graph.wasm: ${reason}`, { cause })
   }
 }
 
@@ -53,7 +63,7 @@ export class Engine {
   }
 
   static create(wasm: WebAssembly.Module | BufferSource, maxBytes: number): Engine {
-    const engine = new Engine(instantiate(wasm).exports as WasmExports, maxBytes)
+    const engine = new Engine(instantiate(compile(wasm)).exports as WasmExports, maxBytes)
     engine.#checkVersion()
     engine.#invoke('__wasm_call_ctors', [])
     return engine
