@@ -166,7 +166,7 @@ pub fn build_lanes(mut g: Graph, refs: [u8]) fails { Failure } {
     let heads: Vec<u32> = Vec.filled(n, 0)
     let found = core.find_heads(n, g.edge_start, g.edge_node, g.edge_kind, mut heads)
     let head_count = count_of(found, "find_heads")?
-    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / core.SHORTEST_REF_LINE *core.REF_INTS, 0)
+    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / core.SHORTEST_REF_LINE * core.REF_INTS, 0)
     let kept = core.parse_refs(refs, mut g.st, g.keys, g.seed, g.table, g.node_of_hash, mut ref_entries)
     if kept == core.BAD_INPUT {
         let line = g.st[core.ST_LINES]
