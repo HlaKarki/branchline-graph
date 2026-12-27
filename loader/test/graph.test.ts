@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import type { WasmArray } from '../src/array.js'
 import { Engine } from '../src/engine.js'
 import { Graph, type View } from '../src/index.js'
+import { ELEMENT_COLOR, ELEMENT_DOWN, ELEMENT_INTS, ELEMENT_UP, FLAG_LINE, ROW_INTS } from '../src/rows.js'
 import { recommendedWidth } from '../src/width.js'
 import { NONE, CoreDriver, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
 
@@ -54,13 +55,14 @@ interface PackedElement {
 function elementsOf(packed: Int32Array): { commit: number; head: number; elements: PackedElement[] }[] {
   const rows = []
   for (let at = 0; at < packed.length; ) {
-    const [commit = 0, head = 0, count = 0] = packed.subarray(at, at + 3)
+    const [commit = 0, head = 0, count = 0] = packed.subarray(at, at + ROW_INTS)
     const elements = Array.from({ length: count }, (_, i) => {
-      const [flags = 0, , , color = 0, up = 0, down = 0] = packed.subarray(at + 3 + i * 8, at + 11 + i * 8)
-      return { isLine: (flags & 1) !== 0, color, up, down }
+      const element = packed.subarray(at + ROW_INTS + i * ELEMENT_INTS)
+      const isLine = (element[0]! & FLAG_LINE) !== 0
+      return { isLine, color: element[ELEMENT_COLOR]!, up: element[ELEMENT_UP]!, down: element[ELEMENT_DOWN]! }
     })
     rows.push({ commit, head, elements })
-    at += 3 + count * 8
+    at += ROW_INTS + count * ELEMENT_INTS
   }
   return rows
 }

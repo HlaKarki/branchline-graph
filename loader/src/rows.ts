@@ -25,15 +25,19 @@ export interface Row {
   lines: Line[]
 }
 
-// The numbers belong to core/rows.blood and core/build.blood, and rows.test.ts or draw.test.ts fails when they differ.
+// The numbers belong to core/rows.blood and core/build.blood, and the tests of the loader fail when they differ.
 export const ROW_INTS = 3
 export const ROW_COUNT = 2
 export const ELEMENT_INTS = 8
 export const ELEMENT_COLUMN = 1
+export const ELEMENT_COLOR = 3
+export const ELEMENT_UP = 4
+export const ELEMENT_DOWN = 5
+export const ELEMENT_TARGET = 6
 export const ELEMENT_KIND = 7
 export const EDGE_NOT_LOADED = 2
-const FLAG_LINE = 1
-const FLAG_DOWN = 2
+export const FLAG_LINE = 1
+export const FLAG_DOWN = 2
 const FLAG_ARROW = 4
 const FLAG_TERMINAL = 8
 const STYLE_SHIFT = 4

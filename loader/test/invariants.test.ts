@@ -1,6 +1,17 @@
 import { expect, test } from 'bun:test'
 import { Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
-import { ELEMENT_COLUMN, ELEMENT_INTS, ELEMENT_KIND, ROW_COUNT, ROW_INTS } from '../src/rows.js'
+import {
+  ELEMENT_COLOR,
+  ELEMENT_COLUMN,
+  ELEMENT_DOWN,
+  ELEMENT_INTS,
+  ELEMENT_KIND,
+  ELEMENT_TARGET,
+  ELEMENT_UP,
+  FLAG_LINE,
+  ROW_COUNT,
+  ROW_INTS,
+} from '../src/rows.js'
 import { Random, makeHistory } from './history.js'
 import { NONE, bytesOf, wasm } from './support.js'
 
@@ -51,11 +62,12 @@ function assertColumns({ words, starts }: Packed): void {
     let dots = 0
     for (let at = starts[row]! + ROW_INTS; at < starts[row + 1]!; at += ELEMENT_INTS) {
       const column = words[at + ELEMENT_COLUMN]!
-      const [a, b, target, kind] = [words[at + 4], words[at + 5], words[at + 6], words[at + ELEMENT_KIND]]
-      const isDot = (words[at]! & 1) === 0
+      const [up, down] = [words[at + ELEMENT_UP], words[at + ELEMENT_DOWN]]
+      const isDot = (words[at]! & FLAG_LINE) === 0
       if (isDot) dots++
       // A line that starts or ends in this row belongs to its dot.
-      const owner = isDot || a === row || b === row ? 'dot' : `${a} ${b} ${target} ${kind}`
+      const isOfDot = isDot || up === row || down === row
+      const owner = isOfDot ? 'dot' : `${up} ${down} ${words[at + ELEMENT_TARGET]} ${words[at + ELEMENT_KIND]}`
       const other = owners.get(column) ?? owner
       if (column < 0 || other !== owner) expect({ row, column, owner }).toEqual({ row, column, owner: other })
       owners.set(column, owner)
@@ -79,8 +91,8 @@ function assertColors(rows: Row[], { words, starts }: Packed): void {
   expect(rows.filter(({ dot }) => dot.color === NONE)).toEqual([])
   for (let row = 0; row + 1 < starts.length; row++) {
     for (let at = starts[row]! + ROW_INTS; at < starts[row + 1]!; at += ELEMENT_INTS) {
-      if ((words[at]! & 1) === 0) continue
-      const [color, up, down] = [words[at + 3]!, words[at + 4]!, words[at + 5]!]
+      if ((words[at]! & FLAG_LINE) === 0) continue
+      const [color, up, down] = [words[at + ELEMENT_COLOR]!, words[at + ELEMENT_UP]!, words[at + ELEMENT_DOWN]!]
       const expected = lineColor(rows, up, down)
       if (color !== expected) expect({ row, up, down, color }).toEqual({ row, up, down, color: expected })
     }

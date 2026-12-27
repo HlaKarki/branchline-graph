@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { Engine } from '../src/engine.js'
 import { EngineError, Graph } from '../src/index.js'
-import { ELEMENT_INTS, ROW_COUNT, ROW_INTS } from '../src/rows.js'
+import { ELEMENT_DOWN, ELEMENT_INTS, ELEMENT_UP, FLAG_DOWN, FLAG_LINE, ROW_COUNT, ROW_INTS } from '../src/rows.js'
 import { Random, makeHistory } from './history.js'
 import { NONE, bytesOf, wasm } from './support.js'
 
@@ -66,6 +66,8 @@ function load(log: Uint8Array, refs: Uint8Array, seed: number, random: Random): 
   return loader.finish(refs)
 }
 
+const LINE_DOWN = FLAG_LINE | FLAG_DOWN
+
 /** The lower ends of the lines that leave the dot of each row, where a missing parent is `NONE`. */
 function linesDown(packed: Int32Array): number[][] {
   const rows: number[][] = []
@@ -73,7 +75,8 @@ function linesDown(packed: Int32Array): number[][] {
     const down: number[] = []
     const end = at + ROW_INTS + packed[at + ROW_COUNT]! * ELEMENT_INTS
     for (let element = at + ROW_INTS; element < end; element += ELEMENT_INTS) {
-      if ((packed[element]! & 3) === 3 && packed[element + 4] === rows.length) down.push(packed[element + 5]!)
+      const isDown = (packed[element]! & LINE_DOWN) === LINE_DOWN
+      if (isDown && packed[element + ELEMENT_UP] === rows.length) down.push(packed[element + ELEMENT_DOWN]!)
     }
     rows.push(down.sort((a, b) => a - b))
     at = end
