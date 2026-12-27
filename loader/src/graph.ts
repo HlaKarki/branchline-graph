@@ -448,7 +448,7 @@ export class View {
   }
 
   /**
-   * The same rows in place. The next call on the view can overwrite or detach them.
+   * The packed rows in the engine's memory, where the next call on the view can overwrite or detach them.
    * @internal
    */
   pack(start: number, count: number): Int32Array {
