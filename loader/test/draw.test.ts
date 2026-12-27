@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import { Graph, unpackRows, type Row, type View } from '../src/index.js'
+import { EDGE_NOT_LOADED, ELEMENT_COLUMN, ELEMENT_INTS, ELEMENT_KIND, ROW_COUNT, ROW_INTS } from '../src/rows.js'
 import { textLines } from '../src/text.js'
 import { makeHistory } from './history.js'
 import { bytesOf, errorOf, wasm } from './support.js'
 
 const SEEDS = 100
-const ROW_INTS = 3
-const ELEMENT_INTS = 8
-const EDGE_NOT_LOADED = 2
 const [UP, DOWN, LEFT, RIGHT] = [1, 2, 4, 8]
 const STROKES: Record<string, number> = {
   '│': UP | DOWN,
@@ -116,8 +114,9 @@ function readLinks(row: DrawnRow, next: DrawnRow): string[] {
 function notLoadedColumns(packed: Int32Array): Set<number>[] {
   const rows: Set<number>[] = []
   for (let at = 0; at < packed.length; ) {
-    const elements = Array.from({ length: packed[at + 2]! }, (_, i) => at + ROW_INTS + i * ELEMENT_INTS)
-    rows.push(new Set(elements.filter((element) => packed[element + 7] === EDGE_NOT_LOADED).map((element) => packed[element + 1]!)))
+    const elements = Array.from({ length: packed[at + ROW_COUNT]! }, (_, i) => at + ROW_INTS + i * ELEMENT_INTS)
+    const lost = elements.filter((element) => packed[element + ELEMENT_KIND] === EDGE_NOT_LOADED)
+    rows.push(new Set(lost.map((element) => packed[element + ELEMENT_COLUMN]!)))
     at += ROW_INTS + elements.length * ELEMENT_INTS
   }
   return rows

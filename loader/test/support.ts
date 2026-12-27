@@ -3,6 +3,11 @@ import { WasmArray } from '../src/array.js'
 import { Engine } from '../src/engine.js'
 import { EngineError } from '../src/errors.js'
 
+// Starting a process takes seconds on a busy machine.
+export const TIME_LIMIT = 60_000
+// Only the direct child is stopped, so a shell line has to exec the command.
+export const LIMIT = { timeout: TIME_LIMIT, killSignal: 'SIGKILL' } as const
+
 export const NONE = -(2 ** 31)
 export const wasm = new WebAssembly.Module(readFileSync(new URL('../graph.wasm', import.meta.url)))
 

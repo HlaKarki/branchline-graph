@@ -200,7 +200,7 @@ priv fn name_of(refs: [u8], ref_entries: [u32], entry: u64) -> [u8] {
 
 /// The row of a hash, `BAD_INPUT` when it is malformed, or `OUT_OF_RANGE` when its commit is not loaded.
 priv fn find_row(hex: [u8], st: [u64], keys: [u8], seed: u64, table: [u32], node_of_hash: [i32]) -> i64 {
-    let raw: [u8; 32] = [0; 32]
+    let raw = EMPTY_HASH
     let width = decode_hash(hex, mut raw)
     if width == 0 || (st[ST_HASH_BYTES] != 0 && width != st[ST_HASH_BYTES]) {
         return BAD_INPUT

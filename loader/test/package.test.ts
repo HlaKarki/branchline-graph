@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 import { Graph } from '../src/index.js'
 import { compileFile } from '../src/wasm.js'
-import { bytesOf, errorOf } from './support.js'
+import { LIMIT, TIME_LIMIT, bytesOf, errorOf } from './support.js'
 
 const LOG = `${'a'.repeat(40)} 1\n`
 
@@ -42,8 +42,8 @@ test('the package loads with no Node module, and then needs the wasm option', as
     try { Graph.begin() } catch (error) { code = error.code + ': ' + error.message }
     print(typeof process, loader.finish().commitCount, code)
   `
-  const run = Bun.spawnSync([process.execPath, '-e', script])
+  const run = Bun.spawnSync([process.execPath, '-e', script], LIMIT)
   expect(run.stderr.toString()).toBe('')
   const message = 'Cannot read graph.wasm here. Pass its bytes or its compiled module as the wasm option.'
   expect(run.stdout.toString()).toBe(`undefined 1 EngineFailed: ${message}\n`)
-})
+}, 2 * TIME_LIMIT)

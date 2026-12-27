@@ -1,13 +1,12 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { Engine } from '../src/engine.js'
 import { EngineError, Graph } from '../src/index.js'
+import { ELEMENT_INTS, ROW_COUNT, ROW_INTS } from '../src/rows.js'
 import { Random, makeHistory } from './history.js'
 import { NONE, bytesOf, wasm } from './support.js'
 
 const INPUTS = 2000
 const LIMIT_MS = 60_000
-const ROW_INTS = 3
-const ELEMENT_INTS = 8
 
 interface Commit {
   hash: string
@@ -72,7 +71,7 @@ function linesDown(packed: Int32Array): number[][] {
   const rows: number[][] = []
   for (let at = 0; at < packed.length; ) {
     const down: number[] = []
-    const end = at + ROW_INTS + packed[at + 2]! * ELEMENT_INTS
+    const end = at + ROW_INTS + packed[at + ROW_COUNT]! * ELEMENT_INTS
     for (let element = at + ROW_INTS; element < end; element += ELEMENT_INTS) {
       if ((packed[element]! & 3) === 3 && packed[element + 4] === rows.length) down.push(packed[element + 5]!)
     }

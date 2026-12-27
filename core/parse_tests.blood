@@ -311,7 +311,7 @@ test "parse_chunk rejects a table that is not a power of two" {
 }
 
 priv fn write_last_slot_record(from: u64, mut record: [u8]) -> u64 {
-    let raw: [u8; 32] = [0; 32]
+    let raw = EMPTY_HASH
     record[40] = ' '
     record[41] = '1'
     for n in from..from + 1000 {
@@ -492,7 +492,7 @@ test "parse_chunk spreads hashes that count up in steps of 181 and 2896" {
 }
 
 priv fn write_crowded_log(seed: u64, mut text: [u8]) {
-    let raw: [u8; 32] = [0; 32]
+    let raw = EMPTY_HASH
     let written: u64 = 0
     for n in 0..262144 {
         if written == 1024 {

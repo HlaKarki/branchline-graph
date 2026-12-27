@@ -1,14 +1,12 @@
 import { expect, test } from 'bun:test'
 import { Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
+import { ELEMENT_COLUMN, ELEMENT_INTS, ELEMENT_KIND, ROW_COUNT, ROW_INTS } from '../src/rows.js'
 import { Random, makeHistory } from './history.js'
 import { NONE, bytesOf, wasm } from './support.js'
 
 const HISTORIES = 200
 const MOST_COMMITS = 3000
 const LIMIT_MS = 60_000
-
-const ROW_INTS = 3
-const ELEMENT_INTS = 8
 
 interface Packed {
   words: Int32Array
@@ -20,7 +18,7 @@ function readAll(view: View): Packed {
   const words = view.rows(0, view.rowCount)
   const starts = [0]
   for (let at = 0; at < words.length; ) {
-    at += ROW_INTS + words[at + 2]! * ELEMENT_INTS
+    at += ROW_INTS + words[at + ROW_COUNT]! * ELEMENT_INTS
     starts.push(at)
   }
   expect(starts.length).toBe(view.rowCount + 1)
@@ -52,8 +50,8 @@ function assertColumns({ words, starts }: Packed): void {
     const owners = new Map<number, string>()
     let dots = 0
     for (let at = starts[row]! + ROW_INTS; at < starts[row + 1]!; at += ELEMENT_INTS) {
-      const column = words[at + 1]!
-      const [a, b, target, kind] = [words[at + 4], words[at + 5], words[at + 6], words[at + 7]]
+      const column = words[at + ELEMENT_COLUMN]!
+      const [a, b, target, kind] = [words[at + 4], words[at + 5], words[at + 6], words[at + ELEMENT_KIND]]
       const isDot = (words[at]! & 1) === 0
       if (isDot) dots++
       // A line that starts or ends in this row belongs to its dot.

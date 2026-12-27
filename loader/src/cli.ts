@@ -24,7 +24,8 @@ Draws the commit graph of a repository as text.
   --refs <file>                 Show branch and tag names, and colour the lanes by branch
   --max-count <n>               Print only the first n commits
   --color auto|always|never     auto colours a terminal with 256 colours or more, unless NO_COLOR is set
-  --help                        Show this text
+                                auto ignores FORCE_COLOR, so pass --color always or --color never to choose
+  --help                       Show this text
   --version                     Show the version
 
 You can write the refs file with:

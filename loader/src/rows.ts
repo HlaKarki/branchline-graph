@@ -25,9 +25,13 @@ export interface Row {
   lines: Line[]
 }
 
-// The layout belongs to core/rows.blood, and rows.test.ts fails when the two differ.
-const ROW_INTS = 3
-const ELEMENT_INTS = 8
+// The numbers belong to core/rows.blood and core/build.blood, and rows.test.ts or draw.test.ts fails when they differ.
+export const ROW_INTS = 3
+export const ROW_COUNT = 2
+export const ELEMENT_INTS = 8
+export const ELEMENT_COLUMN = 1
+export const ELEMENT_KIND = 7
+export const EDGE_NOT_LOADED = 2
 const FLAG_LINE = 1
 const FLAG_DOWN = 2
 const FLAG_ARROW = 4

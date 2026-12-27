@@ -4,7 +4,6 @@ namespace cli
 priv const SHORTEST_HASH_FIELD: u64 = 41
 // 40 digits, a space, a name of 1 character and a line end.
 priv const SHORTEST_REF_LINE: u64 = 43
-priv const MAX_HASH_BYTES: u64 = 32
 
 // JetBrains' limits for hidden long lines, from PrintElementGeneratorImpl.kt.
 priv const LONG_EDGE: u32 = 30
@@ -89,7 +88,7 @@ priv fn count_of(result: i64, name: str) -> u64 fails { Failure } {
 pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
     let added = bytes.len() / SHORTEST_HASH_FIELD + 1
     let hashes = g.st[core.ST_HASHES] + added
-    let width = if g.st[core.ST_HASH_BYTES] == 0 { MAX_HASH_BYTES } else { g.st[core.ST_HASH_BYTES] }
+    let width = if g.st[core.ST_HASH_BYTES] == 0 { core.MAX_HASH_BYTES } else { g.st[core.ST_HASH_BYTES] }
     grow(mut g.keys, hashes * width, 0)
     grow(mut g.node_of_hash, hashes, 0)
     grow(mut g.hash_of_row, g.st[core.ST_COMMITS] + added, 0)

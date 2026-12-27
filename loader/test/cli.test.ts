@@ -5,12 +5,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import manifest from '../package.json' with { type: 'json' }
 import { colorOf } from '../src/index.js'
+import { LIMIT, TIME_LIMIT } from './support.js'
 
-// Starting Node takes seconds on a busy machine, and a test starts it up to 14 times.
-const TIME_LIMIT = 60_000
+// One test starts a command up to 14 times.
 setDefaultTimeout(2 * TIME_LIMIT)
-// Only the direct child is stopped, so a shell line has to exec the command.
-const LIMIT = { timeout: TIME_LIMIT, killSignal: 'SIGKILL' } as const
 
 const golden = (name: string): string => fileURLToPath(new URL(`golden/${name}`, import.meta.url))
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url))
@@ -289,25 +287,33 @@ describe('help', () => {
     }
   })
 
+  test('says that auto ignores FORCE_COLOR and what to pass in its place', async () => {
+    const { out } = await run([...node, '--help'], 'ignore')
+    const line = out.split('\n').find((text) => text.includes('FORCE_COLOR'))
+    expect(line?.trim()).toBe('auto ignores FORCE_COLOR, so pass --color always or --color never to choose')
+  })
+
   test('shows a git for-each-ref line that gives the commit of an annotated tag', async () => {
     const { out } = await run([...node, '--help'], 'ignore')
     const line = out.split('\n').find((text) => text.includes('git for-each-ref'))!.trim().replace(/ > \S+$/, '')
-    const script = `
-      git init -q -b main "$REPO" && cd "$REPO" || exit 1
-      git commit -q --allow-empty -m one && git tag light && git tag -a -m one annotated || exit 1
-      echo refs:
-      git rev-parse HEAD
-      ${line}`
     const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't' }
     const config = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
-    const REPO = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    const inFolder = async (...cmd: string[]): Promise<string> => {
+      const { code, out, err } = await run(cmd, 'ignore', { ...who, ...config, GIT_DIR: join(folder, '.git') })
+      expect({ code, err }).toEqual({ code: 0, err: '' })
+      return out.trimEnd()
+    }
     try {
-      const listed = await run(['sh', '-c', script], 'ignore', { ...who, ...config, REPO })
-      expect(listed.code).toBe(0)
-      const [commit, ...refs] = listed.out.split('refs:\n')[1]!.trimEnd().split('\n')
-      expect(refs).toEqual([`${commit} refs/heads/main`, `${commit} refs/tags/annotated`, `${commit} refs/tags/light`])
+      await inFolder('git', 'init', '-q', '-b', 'main')
+      await inFolder('git', 'commit', '-q', '--allow-empty', '-m', 'one')
+      await inFolder('git', 'tag', 'light')
+      await inFolder('git', 'tag', '-a', '-m', 'one', 'annotated')
+      const commit = await inFolder('git', 'rev-parse', 'HEAD')
+      const refs = await inFolder('sh', '-c', `exec ${line}`)
+      expect(refs.split('\n')).toEqual([`${commit} refs/heads/main`, `${commit} refs/tags/annotated`, `${commit} refs/tags/light`])
     } finally {
-      await rm(REPO, { recursive: true })
+      await rm(folder, { recursive: true })
     }
   })
 
