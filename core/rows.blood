@@ -1,4 +1,4 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/print/{EdgesInRowGenerator.java,GraphElementComparatorByLayoutIndex.java,PrintElementGeneratorImpl.kt,elements/{EdgePrintElementImpl,TerminalEdgePrintElement}.kt} at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/print/{EdgesInRowGenerator.java,GraphElementComparatorByLayoutIndex.java,PrintElementGeneratorImpl.kt,elements/{EdgePrintElementImpl.kt,TerminalEdgePrintElement.java}} at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace core
 
 /// A packed row is `commit, head, count` and then `count` elements of `ELEMENT_INTS` integers.
@@ -53,12 +53,6 @@ priv struct Limits {
 priv struct Window {
     start: u64
     end: u64
-    first: u64
-    last: u64
-}
-
-@derive(Copy)
-priv struct Reach {
     first: u64
     last: u64
 }
@@ -130,33 +124,16 @@ pub fn edges_in_row(
         return TOO_SMALL
     }
 
-    let reach = reach_of(row, n)
     let count: u64 = 0
-    for up in reach.first..row {
-        let code = check_run(n, up, edge_start, edge_node, edge_kind)
-        if code < 0 {
-            return code
-        }
-        for i in edge_start[up].to_u64()..edge_start[up + 1].to_u64() {
-            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() > row {
-                put_edge(up.to_i32(), edge_node[i], edge_kind[i], count, mut out)
-                count += 1
-            }
-        }
+    let graph = EdgeList { n, start: edge_start, node: edge_node, kind: edge_kind }
+    let code = walk_edges(graph, row, row, { up, down, kind =>
+        put_edge(up, down, kind, count, mut out)
+        count += 1
+    })
+    if code < 0 {
+        return code
     }
-    for down in row + 1..reach.last + 1 {
-        let code = check_run(n, down, edge_start, edge_node, edge_kind)
-        if code < 0 {
-            return code
-        }
-        for i in edge_start[down].to_u64()..edge_start[down + 1].to_u64() {
-            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() < reach.first {
-                put_edge(edge_node[i], down.to_i32(), edge_kind[i], count, mut out)
-                count += 1
-            }
-        }
-    }
-    need[0] = count * 3
+    need[0] = count * EDGE_INTS
     if out.len() < need[0] {
         return TOO_SMALL
     }
@@ -362,7 +339,7 @@ priv fn add_edge(
     add_span(bottom, down, rows, mut scratch)
     // The rows of both arrows show the edge itself unless the visible part is 0.
     if limits.visible_part == 0 && down - up >= limits.arrow_edge {
-        if up + 1 < rows {
+        if up + 1 < down && up + 1 < rows {
             scratch[down_arrows + up + 1] += 1
         }
         if down - 1 > up + 1 && down - 1 < rows {
@@ -375,14 +352,6 @@ priv fn add_span(from: u64, to: u64, rows: u64, mut changes: [i32]) {
     if from < rows {
         changes[from] += 1
         changes[std.num.min(to, rows)] -= 1
-    }
-}
-
-priv fn reach_of(row: u64, n: u64) -> Reach {
-    let block = row - row % BLOCK_ROWS
-    Reach {
-        first: if block > WALK_ROWS { block - WALK_ROWS } else { 0 }
-        last: std.num.min(block + BLOCK_ROWS + WALK_ROWS, n - 1)
     }
 }
 
@@ -399,7 +368,8 @@ priv fn measure_rows(graph: EdgeList, limits: Limits, window: Window) -> Sizes {
         sizes.words += found.shown * 2 * ELEMENT_INTS
         let stop = block_end(row, window)
         while row <= stop {
-            let stubs = count_stubs(graph, row)
+            let stubs: u64 = 0
+            walk_stubs(graph, row, { _, _, _, _ => stubs += 1 })
             sizes.items = std.num.max(sizes.items, 1 + stubs)
             if row >= window.start && row < window.end {
                 let own = graph.start[row + 1].to_u64() - graph.start[row].to_u64()
@@ -416,23 +386,23 @@ priv fn block_end(row: u64, window: Window) -> u64 {
     std.num.min(row - row % BLOCK_ROWS + BLOCK_ROWS - 1, window.last)
 }
 
-priv fn count_stubs(graph: EdgeList, row: u64) -> u64 {
-    let stubs: u64 = 0
+// Visits the ends, the target and the kind of each edge with one end in the graph that `row` draws for a row beside it.
+priv fn walk_stubs(graph: EdgeList, row: u64, visit: |i32, i32, i32, u8| -> ()) {
+    let here = row.to_i32()
     if row > 0 {
         for i in graph.start[row - 1].to_u64()..graph.start[row].to_u64() {
             if leads_down(graph.kind[i]) {
-                stubs += 1
+                visit(here - 1, NONE, graph.node[i], graph.kind[i])
             }
         }
     }
     if row + 1 < graph.n {
         for i in graph.start[row + 1].to_u64()..graph.start[row + 2].to_u64() {
             if graph.kind[i] == EDGE_ARROW_UP {
-                stubs += 1
+                visit(NONE, here + 1, graph.node[i], graph.kind[i])
             }
         }
     }
-    stubs
 }
 
 priv fn leads_down(kind: u8) -> bool {
@@ -442,50 +412,48 @@ priv fn leads_down(kind: u8) -> bool {
 // Collects the edges that a row of the block shows, in the order of `edges_in_row`, from `from` to the end of the block.
 priv fn collect_edges(graph: EdgeList, limits: Limits, window: Window, from: u64, mut edges: [i32]) -> Found {
     let to = block_end(from, window)
-    let reach = reach_of(from, graph.n)
+    let first = std.num.max(from, window.start)
+    let last = std.num.min(to, window.end - 1)
     let found = Found { code: 0, edges: 0, shown: 0 }
-    for up in reach.first..to + 1 {
-        found.code = check_run(graph.n, up, graph.start, graph.node, graph.kind)
-        if found.code < 0 {
-            return found
+    found.code = walk_edges(graph, from, to + 1, { up, down, kind =>
+        if count_shown(up, down, limits, from, to) > 0 {
+            put_edge(up, down, kind, found.edges, mut edges)
+            found.edges += 1
+            found.shown += count_shown(up, down, limits, first, last)
         }
-        for i in graph.start[up].to_u64()..graph.start[up + 1].to_u64() {
-            if joins_rows(graph.kind[i]) && graph.node[i].to_u64() > up {
-                collect_edge(limits, window, from, to, up, graph.node[i].to_u64(), graph.kind[i], mut found, mut edges)
-            }
-        }
-    }
-    for down in from + 1..reach.last + 1 {
-        found.code = check_run(graph.n, down, graph.start, graph.node, graph.kind)
-        if found.code < 0 {
-            return found
-        }
-        for i in graph.start[down].to_u64()..graph.start[down + 1].to_u64() {
-            if joins_rows(graph.kind[i]) && graph.node[i].to_u64() < reach.first {
-                collect_edge(limits, window, from, to, graph.node[i].to_u64(), down, graph.kind[i], mut found, mut edges)
-            }
-        }
-    }
+    })
     found
 }
 
-priv fn collect_edge(
-    limits: Limits,
-    window: Window,
-    from: u64,
-    to: u64,
-    up: u64,
-    down: u64,
-    kind: u8,
-    mut found: Found,
-    mut edges: [i32]
-) {
-    if count_shown(up, down, limits, from, to) == 0 {
-        return
+// Visits the edges within the reach of the block that end below `row` and start above `upper_end`.
+priv fn walk_edges(graph: EdgeList, row: u64, upper_end: u64, visit: |u64, u64, u8| -> ()) -> i64 {
+    let block = row - row % BLOCK_ROWS
+    let first = if block > WALK_ROWS { block - WALK_ROWS } else { 0 }
+    let last = std.num.min(block + BLOCK_ROWS + WALK_ROWS, graph.n - 1)
+    for up in first..upper_end {
+        let code = check_run(graph.n, up, graph.start, graph.node, graph.kind)
+        if code < 0 {
+            return code
+        }
+        let end = std.num.max(up, row)
+        for i in graph.start[up].to_u64()..graph.start[up + 1].to_u64() {
+            if joins_rows(graph.kind[i]) && graph.node[i].to_u64() > end {
+                visit(up, graph.node[i].to_u64(), graph.kind[i])
+            }
+        }
     }
-    put_edge(up.to_i32(), down.to_i32(), kind, found.edges, mut edges)
-    found.edges += 1
-    found.shown += count_shown(up, down, limits, std.num.max(from, window.start), std.num.min(to, window.end - 1))
+    for down in row + 1..last + 1 {
+        let code = check_run(graph.n, down, graph.start, graph.node, graph.kind)
+        if code < 0 {
+            return code
+        }
+        for i in graph.start[down].to_u64()..graph.start[down + 1].to_u64() {
+            if joins_rows(graph.kind[i]) && graph.node[i].to_u64() < first {
+                visit(graph.node[i].to_u64(), down, graph.kind[i])
+            }
+        }
+    }
+    0
 }
 
 priv fn count_shown(up: u64, down: u64, limits: Limits, from: u64, to: u64) -> u64 {
@@ -566,24 +534,10 @@ priv fn load_row(
             count += 1
         }
     }
-    if row > 0 {
-        for i in graph.start[row - 1].to_u64()..graph.start[row].to_u64() {
-            if leads_down(graph.kind[i]) {
-                let at = slot.items + count * ITEM_INTS
-                put_item(at, here - 1, NONE, graph.node[i], graph.kind[i].to_i32(), mut scratch)
-                count += 1
-            }
-        }
-    }
-    if row + 1 < graph.n {
-        for i in graph.start[row + 1].to_u64()..graph.start[row + 2].to_u64() {
-            if graph.kind[i] == EDGE_ARROW_UP {
-                let at = slot.items + count * ITEM_INTS
-                put_item(at, NONE, here + 1, graph.node[i], graph.kind[i].to_i32(), mut scratch)
-                count += 1
-            }
-        }
-    }
+    walk_stubs(graph, row, { a, b, target, kind =>
+        put_item(slot.items + count * ITEM_INTS, a, b, target, kind.to_i32(), mut scratch)
+        count += 1
+    })
 
     for i in 0..count {
         scratch[slot.order + i] = i.to_i32()
@@ -814,12 +768,12 @@ priv fn check_run(n: u64, row: u64, edge_start: [u32], edge_node: [i32], edge_ki
     0
 }
 
-priv fn put_edge(up: i32, down: i32, kind: u8, count: u64, mut out: [i32]) {
-    let at = count * 3
-    if out.len() < at + 3 {
+priv fn put_edge(up: u64, down: u64, kind: u8, count: u64, mut out: [i32]) {
+    let at = count * EDGE_INTS
+    if out.len() < at + EDGE_INTS {
         return
     }
-    out[at] = up
-    out[at + 1] = down
+    out[at] = up.to_i32()
+    out[at + 1] = down.to_i32()
     out[at + 2] = kind.to_i32()
 }

@@ -107,7 +107,8 @@ test "elementGenerator specialElements" {
 // The limits of the two JetBrains views: long edges hidden, and long edges shown.
 const HIDDEN_LIMITS: LineLimits = LineLimits { long_edge: 30, visible_part: 1, arrow_edge: 2147483647 }
 const SHOWN_LIMITS: LineLimits = LineLimits { long_edge: 1000, visible_part: 250, arrow_edge: 30 }
-const SMALLEST_LIMITS: LineLimits = LineLimits { long_edge: 2, visible_part: 0, arrow_edge: 2 }
+const TWO_ROW_LIMITS: LineLimits = LineLimits { long_edge: 2, visible_part: 0, arrow_edge: 2 }
+const ONE_ROW_LIMITS: LineLimits = LineLimits { long_edge: 1, visible_part: 0, arrow_edge: 1 }
 
 /// A dot has no value in `target` and `kind`.
 @derive(Copy, Eq)
@@ -324,7 +325,7 @@ priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: LineLimits) -> Ve
                 }
             }
         }
-        for word in [here, core.NONE, lines.len().to_i32() / 8 + 1] {
+        for word in [here, core.NONE, (lines.len() / core.ELEMENT_INTS + 1).to_i32()] {
             words.push(word)
         }
         for word in lines {
@@ -340,7 +341,7 @@ priv fn walked_rows(graph: GraphFixture, lanes: [u32], limits: LineLimits) -> Ve
 test "gen_rows matches a plain walk of the JetBrains steps on seeded random graphs" {
     for graph in random_graphs()? {
         let lanes = lanes_of(graph, graph_heads(graph)).lanes
-        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS, SMALLEST_LIMITS] {
+        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS, TWO_ROW_LIMITS, ONE_ROW_LIMITS] {
             assert packed_rows(graph, lanes, 0, 2000, limits) == walked_rows(graph, lanes, limits)
         }
     }
@@ -353,7 +354,7 @@ test "gen_rows gives a row the same integers in every window" {
             let whole = packed_rows(graph, lanes, 0, 2000, limits)
             let row_at: Vec<u64> = [0]
             for row in 0..2000 {
-                row_at.push(row_at[row] + 3 + whole[row_at[row] + 2].to_u64() * 8)
+                row_at.push(row_at[row] + core.ROW_INTS + whole[row_at[row] + 2].to_u64() * core.ELEMENT_INTS)
             }
             assert row_at[2000] == whole.len()
             // Steps of 13 rows reach every place in a 40 row block.
@@ -409,7 +410,7 @@ priv fn walked_widths(graph: GraphFixture, limits: LineLimits) -> Vec<u32> {
 
 test "sample_widths matches a plain walk of the JetBrains steps on seeded random graphs" {
     for graph in random_graphs()? {
-        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS, USUAL_LIMITS, SMALLEST_LIMITS] {
+        for limits in [HIDDEN_LIMITS, SHOWN_LIMITS, USUAL_LIMITS, TWO_ROW_LIMITS, ONE_ROW_LIMITS] {
             let widths: Vec<u32> = []
             let scratch: Vec<i32> = []
             let need: [u64; 2] = [99, 99]

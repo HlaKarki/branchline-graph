@@ -183,12 +183,14 @@ pub fn rows_to_text(rows: [i32], node_kind: [u8]) -> str {
     while at < rows.len() {
         let row = rows[at]
         let texts: Vec<(i32, str)> = []
-        for i in 0..rows[at + 2].to_u64() {
-            texts.push(element_to_text(row, rows[at + 3 + i * 8..at + 11 + i * 8], node_kind))
+        let end = at + core.ROW_INTS + rows[at + 2].to_u64() * core.ELEMENT_INTS
+        at += core.ROW_INTS
+        while at < end {
+            texts.push(element_to_text(row, rows[at..at + core.ELEMENT_INTS], node_kind))
+            at += core.ELEMENT_INTS
         }
         texts.sort_by({ a, b => a.0.cmp(b.0) })
         lines.push(std.text.join([text.1.clone() for text in texts], "\n  "))
-        at += 3 + rows[at + 2].to_u64() * 8
     }
     std.text.join(lines, "\n")
 }
@@ -198,15 +200,15 @@ priv fn element_to_text(row: i32, element: [i32], node_kind: [u8]) -> (i32, str)
     let place = element[1]
     let up = element[4]
     let down = element[5]
-    if flags % 2 == 0 {
+    if flags & core.FLAG_LINE == 0 {
         let letter = std.text.from_scalar(node_kind[up.to_u64()].to_u32())
         return (1024 * place, "Node|-$row:$place|-$up:Unselect(${up}_$letter)")
     }
-    let is_down = flags / 2 % 2 == 1
+    let is_down = flags & core.FLAG_DOWN != 0
     let other = element[2]
     let direction = if is_down { "DOWN" } else { "UP" }
-    let arrow = if flags / 4 % 2 == 1 { "_ARROW" } else { "" }
-    let style = if flags / 16 % 4 == 1 { "DASHED" } else { "SOLID" }
+    let arrow = if flags & core.FLAG_ARROW != 0 { "_ARROW" } else { "" }
+    let style = if flags & core.STYLE_DASHED != 0 { "DASHED" } else { "SOLID" }
     let colour = if up == core.NONE { down } else if down == core.NONE { up } else { up + down }
     let ends = "${number_or_n(up)}:${number_or_n(down)}:${number_or_n(element[6])}"
     let letter = ["U", "D", "N", "P", "O"][element[7].to_u64()].clone()
