@@ -11,8 +11,22 @@
   "bin": {
     "branchline-graph": "dist/cli.js"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./graph.wasm": "./graph.wasm"
+  },
+  "files": [
+    "dist",
+    "graph.wasm",
+    "NOTICE"
+  ],
   "scripts": {
-    "build": "tsc --rootDir src --outDir dist --declaration --stripInternal",
+    "build": "rm -rf dist && tsc --rootDir src --outDir dist --declaration --stripInternal",
+    "prepack": "test -f graph.wasm && bun run build && cp ../LICENSE ../NOTICE .",
+    "postpack": "rm LICENSE NOTICE",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test"
   },
   "devDependencies": {

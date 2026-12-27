@@ -3,5 +3,8 @@
 node_modules/
 loader/graph.wasm
 loader/dist/
+loader/LICENSE
+loader/NOTICE
+loader/*.tgz
 /build/
 bench/.cache/

@@ -1,1 +1,2 @@
+fixtures/data/** -text
 loader/test/golden/** -text

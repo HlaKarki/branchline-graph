@@ -1,10 +1,35 @@
 import { expect, test } from 'bun:test'
+import { existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import manifest from '../package.json' with { type: 'json' }
 import { Graph } from '../src/index.js'
 import { compileFile } from '../src/wasm.js'
 import { LIMIT, TIME_LIMIT, bytesOf, errorOf } from './support.js'
 
 const LOG = `${'a'.repeat(40)} 1\n`
+const loaderFolder = fileURLToPath(new URL('..', import.meta.url))
+
+test('npm packs the build, the wasm file and the texts of the repository, and nothing else', () => {
+  const run = Bun.spawnSync(['npm', 'pack', '--dry-run', '--json', '--offline'], { cwd: loaderFolder, ...LIMIT })
+  expect({ code: run.exitCode, err: run.exitCode === 0 ? '' : run.stderr.toString() }).toEqual({ code: 0, err: '' })
+  const out = run.stdout.toString()
+  // The build script prints its own lines before the list.
+  const [packed] = JSON.parse(out.slice(out.search(/^\[$/m))) as [{ files: { path: string }[] }]
+  const files = packed.files.map(({ path }) => path).sort()
+
+  const built = readdirSync(`${loaderFolder}/src`).flatMap((name) => {
+    const path = `dist/${name.replace(/\.ts$/, '')}`
+    return [`${path}.js`, `${path}.d.ts`]
+  })
+  const texts = ['LICENSE', 'NOTICE']
+  expect(files).toEqual([...built, ...texts, 'graph.wasm', 'package.json'].sort())
+
+  const { types, default: entry } = manifest.exports['.']
+  for (const path of [types, entry, manifest.exports['./graph.wasm'], manifest.bin['branchline-graph']]) {
+    expect(files).toContain(path.replace(/^\.\//, ''))
+  }
+  expect(texts.filter((name) => existsSync(`${loaderFolder}/${name}`))).toEqual([])
+}, 2 * TIME_LIMIT)
 
 test('begin with no options reads the graph.wasm beside the module', () => {
   const loader = Graph.begin()
