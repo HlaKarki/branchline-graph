@@ -34,7 +34,7 @@ export const PORTED_FILES: Record<string, PortedFile> = {
   },
   'core/layout.blood': {
     notices: [full(2024)],
-    sources: `${GRAPH}/{impl/permanent/{GraphLayoutBuilder,GraphLayoutImpl},utils/{DfsUtil,LinearGraphUtils}}.{kt,java}`,
+    sources: `${GRAPH}/{impl/permanent/{GraphLayoutBuilder,GraphLayoutImpl}.kt,utils/{DfsUtil.kt,LinearGraphUtils.java}}`,
   },
   'core/refs.blood': {
     notices: [full(2023), full(2025), full(2024), full(2022)],
