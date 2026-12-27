@@ -143,18 +143,19 @@ pub fn read_graph(
     let graph = new_graph(random_seed()?)
     let input = std.bytes.Bytes.new()
     while std.sys.Stdio.read_in_max(mut input, PIECE_BYTES)? > 0 {
-        let whole = match std.bytes.rfind_byte(input.view_of(), '\n') {
-            .Some(line_end) => line_end + 1
-            .None => 0
-        }
-        if whole > 0 {
-            add_records(mut graph, input.view_of()[..whole])?
-            input.consume(whole)
-        }
+        take_lines(mut graph, mut input)?
     }
     add_records(mut graph, input.view_of())?
     build(mut graph, refs)?
     graph
+}
+
+/// Adds the whole lines that have arrived, and leaves the start of the next one in `input`.
+priv fn take_lines(mut graph: Graph, mut input: std.bytes.Bytes) fails { Failure } {
+    if std.bytes.rfind_byte(input.view_of(), '\n') is .Some(line_end) {
+        add_records(mut graph, input.view_of()[..line_end + 1])?
+        input.consume(line_end + 1)
+    }
 }
 
 priv fn random_seed() -> u64 needs { std.sys.Random } fails { std.os.Errno } {

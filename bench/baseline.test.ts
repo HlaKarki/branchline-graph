@@ -1,11 +1,14 @@
 // Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils.java,impl/permanent/{GraphBuilderTest.kt,GraphLayoutBuilderTest.java}} at e1b5653ac017b94f518479abd5c943349709fc6b.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import type { WasmArray } from '../loader/dist/array.js'
+import { Engine } from '../loader/dist/engine.js'
 import { EngineError } from '../loader/dist/index.js'
 import { EDGE_NOT_LOADED } from '../loader/dist/rows.js'
 import { makeHistory } from '../loader/test/history.ts'
 import { BadRecord, buildEdges, findHeads, orderLanes, parse, type Edges } from './baseline.ts'
-import { loadBaseline, loadWasm, type Load } from './loads.ts'
+import { loadBaseline, loadWasm, parsePieces } from './loads.ts'
+import { MODES } from './results.ts'
 
 const SEED = 1
 const HISTORIES = 150
@@ -83,19 +86,74 @@ describe('layoutBuilder', () => {
   })
 })
 
-const answerOf = ({ commits, edges, checksum }: Load): number[] => [commits, edges, checksum]
+// 0 gives the whole input at once. A piece of 7 bytes cuts every line, and the tables start small and grow.
+const PIECE_SIZES = [0, 7, 5000]
 
-test('150 made-up histories give the same commits, edges and lanes as the engine', () => {
+interface Loaded {
+  answer: number[]
+  start: number[]
+  node: number[]
+  kind: number[]
+}
+
+function baselineResult(bytes: Uint8Array, pieceBytes: number): Loaded {
+  const { commits, edges, checksum } = loadBaseline(bytes, SEED, pieceBytes)
+  const { start, node, kind } = buildEdges(parsePieces(bytes, SEED, pieceBytes))
+  return { answer: [commits, edges, checksum], start: [...start], node: [...node], kind: [...kind] }
+}
+
+function engineResult(bytes: Uint8Array, pieceBytes = 0): Loaded {
+  let arrays: number[][] = []
+  const call = Engine.prototype.call
+  Engine.prototype.call = function (name, ...args) {
+    const result = call.call(this, name, ...args)
+    if (name === 'bg_build_graph') arrays = (args.slice(-3) as WasmArray<Int32Array>[]).map(({ values }) => [...values])
+    return result
+  }
+  try {
+    const { commits, edges, checksum } = loadWasm(bytes, SEED, pieceBytes)
+    const [start = [], node = [], kind = []] = arrays
+    return { answer: [commits, edges, checksum], start, node, kind }
+  } finally {
+    Engine.prototype.call = call
+  }
+}
+
+test('150 made-up histories give the same commits, edges and lanes as the engine, whole and in pieces', () => {
   for (let seed = 0; seed < HISTORIES; seed++) {
     const bytes = bytesOf(makeHistory(seed, seed * 20).log)
-    expect({ seed, answer: answerOf(loadBaseline(bytes, SEED)) }).toEqual({ seed, answer: answerOf(loadWasm(bytes, SEED)) })
+    const wanted = engineResult(bytes)
+    expect({ seed, ...engineResult(bytes, 5000) }).toEqual({ seed, ...wanted })
+    for (const pieceBytes of PIECE_SIZES) {
+      expect({ seed, pieceBytes, ...baselineResult(bytes, pieceBytes) }).toEqual({ seed, pieceBytes, ...wanted })
+    }
   }
 }, LIMIT_MS)
 
-const [A, B, C] = ['a', 'b', 'c'].map((digit) => digit.repeat(HASH_DIGITS))
+test('the engine parses a whole input in one call, and a streamed one piece by piece', () => {
+  const bytes = bytesOf(makeHistory(2, 15_000).log)
+  expect(bytes.length).toBeGreaterThan(MODES.streamed)
+  const call = spyOn(Engine.prototype, 'call')
+  try {
+    const countParses = (pieceBytes: number): number => {
+      call.mockClear()
+      loadWasm(bytes, SEED, pieceBytes)
+      return call.mock.calls.filter(([name]) => name === 'bg_parse_chunk').length
+    }
+    // The last call is for a line with no line end.
+    expect(countParses(MODES.whole)).toBe(2)
+    expect(countParses(MODES.streamed)).toBe(Math.ceil(bytes.length / MODES.streamed) + 1)
+  } finally {
+    call.mockRestore()
+  }
+}, LIMIT_MS)
+
+const [A, B, C, D, E] = ['a', 'b', 'c', 'd', 'e'].map((digit) => digit.repeat(HASH_DIGITS))
 const LONG = 'd'.repeat(64)
 
 test.each([
+  ['missing parents in another order than the one they were first seen in', `${A} 1 ${C}\n${B} 1 ${E} ${D} ${C}\n`],
+  ['missing parents around one that is loaded', `${A} 1 ${E} ${C}\n${B} 1 ${C} ${D} ${E}\n${D} 1\n`],
   ['no line end', `${A} 1 ${B}\n${B} 1`],
   ['blank lines, spaces and carriage returns', `\n${A}  1  ${B} \r\n  \n${B} -5\r\n`],
   ['a parent given twice', `${A} 1 ${B} ${B}\n${B} 1\n`],
@@ -103,7 +161,8 @@ test.each([
   ['the largest time', `${A} 9223372036854775807\n`],
   ['no commits', ''],
 ])('takes what the engine takes: %s', (_, text) => {
-  expect(answerOf(loadBaseline(bytesOf(text), SEED))).toEqual(answerOf(loadWasm(bytesOf(text), SEED)))
+  const wanted = engineResult(bytesOf(text))
+  for (const pieceBytes of PIECE_SIZES) expect(baselineResult(bytesOf(text), pieceBytes)).toEqual(wanted)
 })
 
 test.each([
@@ -121,15 +180,16 @@ test.each([
   ['a commit of another size', `${A} 1\n${LONG} 1\n`],
   ['a bad second parent', `${A} 1\n${B} 1 ${C} x\n`],
 ])('refuses what the engine refuses, on the same line: %s', (_, text) => {
-  const lineOf = (load: (bytes: Uint8Array, seed: number) => Load): unknown => {
+  const lineOf = (load: typeof loadBaseline, pieceBytes: number): unknown => {
     try {
-      load(bytesOf(text), SEED)
+      load(bytesOf(text), SEED, pieceBytes)
     } catch (error) {
       if (error instanceof BadRecord || (error instanceof EngineError && error.code === 'BadRecord')) return error.line
       throw error
     }
     return 'no error'
   }
-  expect(lineOf(loadBaseline)).toBe(lineOf(loadWasm))
-  expect(lineOf(loadBaseline)).toBeNumber()
+  const wanted = lineOf(loadWasm, 0)
+  expect(wanted).toBeNumber()
+  for (const pieceBytes of PIECE_SIZES) expect(lineOf(loadBaseline, pieceBytes)).toBe(wanted)
 })

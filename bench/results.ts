@@ -7,6 +7,23 @@ export const LABELS = { native: 'Native Blood', wasm: 'WebAssembly', baseline: '
 export type EngineName = keyof typeof LABELS
 export const ENGINES = Object.keys(LABELS) as EngineName[]
 
+/** How the records reach an engine: the bytes in a piece, or 0 for the whole input at once. */
+export const MODES = { streamed: 2 ** 20, whole: 0 } as const
+export type ModeName = keyof typeof MODES
+export const MODE_NAMES = Object.keys(MODES) as ModeName[]
+export const MODE_LABELS: Record<ModeName, string> = { streamed: 'Streamed', whole: 'One piece' }
+
+export type ByEngine<T> = Record<EngineName, T>
+export type ByMode<T> = Record<ModeName, T>
+
+export function forEachEngine<T>(run: (engine: EngineName) => T): ByEngine<T> {
+  return { native: run('native'), wasm: run('wasm'), baseline: run('baseline') }
+}
+
+export function forEachMode<T>(run: (mode: ModeName) => T): ByMode<T> {
+  return { streamed: run('streamed'), whole: run('whole') }
+}
+
 const FIELDS = { commits: 'commits', edges: 'edges', checksum: 'lane checksum' } as const
 type Field = keyof typeof FIELDS
 

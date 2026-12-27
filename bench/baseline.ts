@@ -55,25 +55,119 @@ for (const [high, first] of HEX_DIGITS.entries()) {
   for (const [low, second] of HEX_DIGITS.entries()) HEX_PAIR[first | (second << 8)] = high * 16 + low
 }
 
-export function parse(bytes: Uint8Array, seed: number): Commits {
-  const digits = hashDigits(bytes)
-  const words = digits / DIGITS_PER_WORD
-  // The system hands out these pages when they are first written, so a high limit costs no memory.
-  const limit = Math.floor(bytes.length / (digits + 1)) + 1
-  const keys = new Uint32Array((limit + 1) * words)
-  const time = new Float64Array(limit)
-  const hashOfRow = new Int32Array(limit)
-  const rowOfHash = new Int32Array(limit)
-  const parentStart = new Int32Array(limit + 1)
-  const parents = new Int32Array(limit)
-  // One parent and a time of 10 digits per commit is the usual line, so a real history rarely needs a second table.
-  let table = new Int32Array(tableSize(Math.floor(bytes.length / (2 * digits + 13))))
-  let mask = table.length - 1
+/** Everything that is parsed so far, in arrays with room to spare. */
+interface Store {
+  seed: number
+  /** 0 until the first hash. */
+  digits: number
+  count: number
+  hashCount: number
+  links: number
+  lines: number
+  /** A hash number plus 1 per slot, or 0 for a free one. */
+  table: Int32Array
+  keys: Uint32Array
+  time: Float64Array
+  hashOfRow: Int32Array
+  rowOfHash: Int32Array
+  parentStart: Int32Array
+  parents: Int32Array
+}
 
-  let hashCount = 0
-  let links = 0
-  let row = 0
-  let line = 0
+/** Parses a whole input at once, so its size tells how big the arrays and the table must be. */
+export function parse(bytes: Uint8Array, seed: number): Commits {
+  const store = newStore(seed)
+  store.digits = hashDigits(bytes)
+  // One parent and a time of 10 digits per commit is the usual line, so a real history rarely needs a second table.
+  store.table = new Int32Array(tableSize(Math.floor(bytes.length / (2 * (store.digits || SHORT_HASH_DIGITS) + 13))))
+  parseLines(store, bytes)
+  return commitsOf(store)
+}
+
+/** Parses an input that comes in pieces, cut anywhere. The arrays and the table start small and grow. */
+export class StreamParser {
+  readonly #store: Store
+  #input = new Uint8Array(0)
+  #waiting = 0
+
+  constructor(seed: number) {
+    this.#store = newStore(seed)
+  }
+
+  push(piece: Uint8Array): void {
+    const start = this.#waiting
+    const end = start + piece.length
+    this.#input = grow(this.#input, end, start)
+    this.#input.set(piece, start)
+    this.#waiting = end
+    const lastLineEnd = piece.lastIndexOf(LINE_END)
+    if (lastLineEnd === -1) return
+    const whole = start + lastLineEnd + 1
+    parseLines(this.#store, this.#input.subarray(0, whole))
+    this.#input.copyWithin(0, whole, end)
+    this.#waiting = end - whole
+  }
+
+  finish(): Commits {
+    parseLines(this.#store, this.#input.subarray(0, this.#waiting))
+    return commitsOf(this.#store)
+  }
+}
+
+/** Leaves the table out, so its memory is free for the next stages. */
+function commitsOf({ count, hashCount, keys, time, hashOfRow, rowOfHash, parentStart, parents }: Store): Commits {
+  return { count, hashCount, keys, time, hashOfRow, rowOfHash, parentStart, parents }
+}
+
+function newStore(seed: number): Store {
+  return {
+    seed,
+    digits: 0,
+    count: 0,
+    hashCount: 0,
+    links: 0,
+    lines: 0,
+    table: new Int32Array(0),
+    keys: new Uint32Array(0),
+    time: new Float64Array(0),
+    hashOfRow: new Int32Array(0),
+    rowOfHash: new Int32Array(0),
+    parentStart: new Int32Array(1),
+    parents: new Int32Array(0),
+  }
+}
+
+/** Makes room for `length` elements and keeps the first `used`. It doubles, so many small steps copy little. */
+function grow<T extends Uint8Array | Int32Array | Uint32Array | Float64Array>(array: T, length: number, used: number): T {
+  if (length <= array.length) return array
+  const grown = new (array.constructor as new (length: number) => T)(Math.max(length, 2 * array.length))
+  grown.set(array.subarray(0, used))
+  return grown
+}
+
+/** Makes room for the most hashes that `length` bytes can hold. The system hands out pages when they are first written. */
+function makeRoom(store: Store, length: number, digits: number): void {
+  const { count, hashCount, links } = store
+  const words = digits / DIGITS_PER_WORD
+  const added = Math.floor(length / (digits + 1)) + 1
+  store.keys = grow(store.keys, (hashCount + added + 1) * words, hashCount * words)
+  store.time = grow(store.time, count + added, count)
+  store.hashOfRow = grow(store.hashOfRow, count + added, count)
+  store.rowOfHash = grow(store.rowOfHash, hashCount + added, hashCount)
+  store.parentStart = grow(store.parentStart, count + added + 1, count + 1)
+  store.parents = grow(store.parents, links + added, links)
+  if (store.table.length === 0) store.table = new Int32Array(tableSize(added))
+}
+
+/** Adds whole lines. The last one needs no line end. */
+function parseLines(store: Store, bytes: Uint8Array): void {
+  store.digits ||= hashDigits(bytes)
+  const digits = store.digits || SHORT_HASH_DIGITS
+  const words = digits / DIGITS_PER_WORD
+  makeRoom(store, bytes.length, digits)
+  const { seed, keys, time, hashOfRow, rowOfHash, parentStart, parents } = store
+  let { table, hashCount, links, count: row, lines: line } = store
+  let mask = table.length - 1
   for (let at = 0; at < bytes.length; at++) {
     line++
     const first = nextField(bytes, at)
@@ -118,12 +212,14 @@ export function parse(bytes: Uint8Array, seed: number): Commits {
     }
     parentStart[++row] = links
   }
-  return { count: row, hashCount, keys, time, hashOfRow, rowOfHash, parentStart, parents }
+  Object.assign(store, { table, hashCount, links, count: row, lines: line })
 }
 
+/** The length of the first hash, or 0 when the bytes hold none. */
 function hashDigits(bytes: Uint8Array): number {
   const isHex = (byte: number): boolean => HEX_DIGITS.includes(byte)
-  const start = Math.max(bytes.findIndex(isHex), 0)
+  const start = bytes.findIndex(isHex)
+  if (start === -1) return 0
   let at = start
   while (at < bytes.length && isHex(bytes[at]!)) at++
   return at - start === LONG_HASH_DIGITS ? LONG_HASH_DIGITS : SHORT_HASH_DIGITS

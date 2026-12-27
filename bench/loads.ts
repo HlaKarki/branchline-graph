@@ -1,7 +1,7 @@
 import { Engine, type ArrayPart } from '../loader/dist/engine.js'
 import { Graph } from '../loader/dist/index.js'
 import { packagedWasm } from '../loader/dist/wasm.js'
-import { buildEdges, findHeads, orderLanes, parse } from './baseline.ts'
+import { StreamParser, buildEdges, findHeads, orderLanes, parse, type Commits } from './baseline.ts'
 import { ROWS } from './results.ts'
 
 /** What every engine must agree on. */
@@ -30,9 +30,21 @@ export interface Load extends Answer {
 // `bg_build_layout` takes the lanes after 4 edge arguments and the sorted heads.
 const LANES_ARGUMENT = 5
 
-export function loadBaseline(bytes: Uint8Array, seed: number): Load {
+/** `pieceBytes` is the size of the pieces that the input comes in, or 0 for the whole input at once. */
+export function parsePieces(bytes: Uint8Array, seed: number, pieceBytes: number): Commits {
+  if (pieceBytes === 0) return parse(bytes, seed)
+  const parser = new StreamParser(seed)
+  for (const piece of piecesOf(bytes, pieceBytes)) parser.push(piece)
+  return parser.finish()
+}
+
+function* piecesOf(bytes: Uint8Array, pieceBytes: number): Generator<Uint8Array> {
+  for (let at = 0; at < bytes.length; at += pieceBytes) yield bytes.subarray(at, at + pieceBytes)
+}
+
+export function loadBaseline(bytes: Uint8Array, seed: number, pieceBytes: number): Load {
   const started = now()
-  const commits = parse(bytes, seed)
+  const commits = parsePieces(bytes, seed, pieceBytes)
   const parsed = now()
   const edges = buildEdges(commits)
   const built = now()
@@ -49,8 +61,9 @@ export function loadBaseline(bytes: Uint8Array, seed: number): Load {
 }
 
 /** Loads through the package, and reads the clocks between the calls it makes to graph.wasm. */
-export function loadWasm(bytes: Uint8Array, seed: number): Load & { wasmBytes: number } {
-  const wasm = packagedWasm()
+export function loadWasm(bytes: Uint8Array, seed: number, pieceBytes: number): Load & { wasmBytes: number } {
+  // The size is an option that the published types leave out.
+  const options = { wasm: packagedWasm(), hashSeed: BigInt(seed), pieceBytes: pieceBytes || Infinity }
   let built = now()
   let edges = 0
   let wasmBytes = 0
@@ -70,9 +83,10 @@ export function loadWasm(bytes: Uint8Array, seed: number): Load & { wasmBytes: n
     return result
   }
   try {
-    const loader = Graph.begin(0, { wasm, hashSeed: BigInt(seed) })
+    const loader = Graph.begin(0, options)
     const started = now()
-    loader.push(bytes)
+    if (pieceBytes === 0) loader.push(bytes)
+    else for (const piece of piecesOf(bytes, pieceBytes)) loader.push(piece)
     const parsed = now()
     const graph = loader.finish()
     const ended = now()

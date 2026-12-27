@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +19,8 @@ const env = {
   GIT_COMMITTER_NAME: 't',
   GIT_COMMITTER_EMAIL: 't',
 }
+
+const STAGES = ['Parse', 'Build', 'Lane order', 'Whole load', 'First load']
 
 let folder: string
 beforeAll(async () => {
@@ -41,10 +43,18 @@ test('measures a made-up history, and the three engines agree', async () => {
     expect(out).toContain(text)
   }
   const [numbers = '', notes = ''] = out.split('What the numbers include\n')
-  for (const name of ['Parse', 'Build', 'Lane order', 'rows(0, 2000)', 'First load', 'CPU time', 'Peak memory', 'Cold start']) {
+  const shared = ['CPU time', 'Peak memory', 'Cold start', 'Streamed', 'One piece']
+  for (const name of [...shared, ...STAGES, 'rows(0, 2000)']) {
     expect(numbers).toContain(name)
     expect(notes).toContain(`  ${name}  `)
   }
+  // Each stage has a CPU time and a wall time in each of the 2 modes.
+  const [, streamed = '', whole = ''] = numbers.split(/^(?:Streamed|One piece): /m)
+  for (const mode of [streamed, whole]) {
+    const names = mode.split('\n').map((line) => /^(.+?) {2,}\d/.exec(line)?.[1])
+    for (const name of [...STAGES, 'rows(0, 2000)']) expect(names.filter((each) => each === name)).toHaveLength(2)
+  }
+  expect(out).toMatch(/^Builds +Native Blood --release, WebAssembly --opt 2$/m)
   expect(out).toMatch(/^Commits +3,000$/m)
   expect(out).toMatch(/^Head commit +[0-9a-f]{40}$/m)
   expect(out).toMatch(/^Lane checksum +\d+$/m)
@@ -71,13 +81,42 @@ test('measures the history of a local repository from the commit you name, and c
   expect(all.out).toMatch(/^Commits +3$/m)
   expect(all.out).toMatch(new RegExp(`^Head commit +${head}$`, 'm'))
   expect(all.out).not.toContain(folder)
+  expect(new Set([...all.out.matchAll(/rows\(0, \d+\)/g)].map(String))).toEqual(new Set(['rows(0, 3)']))
+  expect(all.out).toContain('The first 3 rows')
   const some = await bench('--repo', repo, '--head', 'main~1')
   expect(some.out).toMatch(/^Commits +2$/m)
   expect(some.out).toMatch(new RegExp(`^Head commit +${first}$`, 'm'))
   expect(await listFiles()).toEqual(before)
 })
 
+test('a pipe that closes early is no mistake', async () => {
+  const cache = ['--cache', join(folder, 'cache')]
+  for (const args of [['--commits', '1000', ...INNER_LIMIT], ['--help']]) {
+    const line = 'exec "$@" > >(exec true)'
+    const { code, err } = await run(['bash', '-c', line, 'bash', 'node', script, ...cache, ...args])
+    expect(code).toBe(0)
+    expect(err.split('\n').filter((text) => text !== '' && !text.startsWith('Measuring '))).toEqual([])
+  }
+})
+
+test('a clone that takes too long stops with one line and leaves nothing', async () => {
+  const bin = join(folder, 'bin')
+  await mkdir(bin)
+  await writeFile(join(bin, 'git'), '#!/bin/sh\nexec sleep 50\n')
+  await chmod(join(bin, 'git'), 0o755)
+  const cache = join(folder, 'clone')
+  const command = ['node', script, '--cache', cache, '--clone-timeout', '1', ...INNER_LIMIT]
+  const { code, out, err } = await run(command, { PATH: `${bin}:${process.env['PATH']}` })
+  expect({ code, out }).toEqual({ code: 1, out: '' })
+  expect(err).toBe(
+    'Cloning the commits of the Linux kernel, about 900 MB.\n' +
+      'The clone took more than 1 second. Give it longer with --clone-timeout <seconds>.\n',
+  )
+  expect(await readdir(cache)).toEqual([])
+})
+
 test.each([
+  [['--clone-timeout', '1.5'], 2, '--clone-timeout takes a whole number from 1, not "1.5".'],
   [['--repo', '/nowhere'], 1, 'Cannot read a git history in /nowhere: '],
   [['--commits', '0'], 2, '--commits takes a whole number from 1, not "0".'],
   [['--commits', 'x'], 2, '--commits takes a whole number from 1, not "x".'],

@@ -15,6 +15,11 @@ export interface BeginOptions {
    * Leave it out, because the random one it gets by default stops a made-up repository from making the load slow.
    */
   hashSeed?: bigint
+  /**
+   * The most bytes to parse at once. The benchmark raises it to measure a whole input in one piece.
+   * @internal
+   */
+  pieceBytes?: number
 }
 
 /** Rows `start` up to `end`, without `end`. */
@@ -85,7 +90,7 @@ export class Graph {
 
   /** Starts a graph. `root` is a number for the repository, and this version accepts it but does not use it. */
   static begin(root = 0, options: BeginOptions = {}): GraphLoader {
-    const { maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed() } = options
+    const { maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed(), pieceBytes = PIECE_BYTES } = options
     if (!isCount(root)) {
       throw outOfRange('The repository number must be 0 or a positive integer', root)
     }
@@ -95,7 +100,7 @@ export class Graph {
     if (typeof hashSeed !== 'bigint' || hashSeed < 0n || hashSeed > LARGEST_SEED) {
       throw outOfRange(`hashSeed must be a bigint from 0 to ${LARGEST_SEED}`, hashSeed)
     }
-    return new GraphLoader(Engine.create(options.wasm ?? packagedWasm(), maxBytes), hashSeed)
+    return new GraphLoader(Engine.create(options.wasm ?? packagedWasm(), maxBytes), hashSeed, pieceBytes)
   }
 
   /** The commit number of a full lowercase hash, or undefined for any other string and for a commit that is not loaded. */
@@ -136,6 +141,7 @@ export class Graph {
 export class GraphLoader {
   readonly #engine: Engine
   readonly #hashSeed: bigint
+  readonly #pieceBytes: number
   readonly #st: WasmArray<BigUint64Array>
   readonly #keys: WasmArray<Uint8Array>
   readonly #table: WasmArray<Uint32Array>
@@ -149,9 +155,10 @@ export class GraphLoader {
   #finished = false
 
   /** @internal */
-  constructor(engine: Engine, hashSeed: bigint) {
+  constructor(engine: Engine, hashSeed: bigint, pieceBytes: number) {
     this.#engine = engine
     this.#hashSeed = hashSeed
+    this.#pieceBytes = pieceBytes
     this.#st = new WasmArray(engine, BigUint64Array, ST_LENGTH)
     this.#st.values.fill(0n)
     this.#keys = new WasmArray(engine, Uint8Array)
@@ -168,7 +175,8 @@ export class GraphLoader {
   push(bytes: Uint8Array): void {
     this.#assertOpen()
     this.#stopOnError(() => {
-      for (let at = 0; at < bytes.length; at += PIECE_BYTES) this.#take(bytes.subarray(at, at + PIECE_BYTES))
+      const size = this.#pieceBytes
+      for (let at = 0; at < bytes.length; at += size) this.#take(bytes.subarray(at, at + size))
     })
   }
 

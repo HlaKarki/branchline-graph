@@ -1,18 +1,30 @@
 import type { Records } from './history.ts'
 import type { Load, Time } from './loads.ts'
 import type { Machine } from './machine.ts'
-import { ENGINES, LABELS, ROWS, summarize, tooClose, type EngineName, type Summary } from './results.ts'
+import {
+  ENGINES,
+  LABELS,
+  MODES,
+  MODE_LABELS,
+  MODE_NAMES,
+  ROWS,
+  summarize,
+  tooClose,
+  type ByEngine,
+  type ByMode,
+  type Summary,
+} from './results.ts'
 import type { EngineRun, StartRun } from './worker.ts'
 
 export interface Measured {
-  /** The loads of one process per engine, in order. */
-  timed: Record<EngineName, Load[]>
+  /** The loads of one process per engine and mode, in order. */
+  timed: ByMode<ByEngine<Load[]>>
   /** One new process each. */
   starts: StartRun[]
   /** A process that loads once. */
-  once: Record<EngineName, EngineRun>
+  once: ByMode<ByEngine<EngineRun>>
   /** A process that reads the records and stops. */
-  idle: Record<EngineName, EngineRun>
+  idle: ByEngine<EngineRun>
 }
 
 type Clock = keyof Time
@@ -25,27 +37,40 @@ const STAGES: Record<string, (load: Load) => (Time | undefined)[]> = {
   Build: ({ build }) => [build],
   'Lane order': ({ lanes }) => [lanes],
   'Whole load': ({ parse, build, lanes }) => [parse, build, lanes],
-  [`rows(0, ${ROWS})`]: ({ rows }) => [rows],
 }
 
-const NOTES = `What the numbers include
+const HEADINGS: ByMode<string> = {
+  streamed: `${MODE_LABELS.streamed}: the input comes in pieces of ${MODES.streamed / 2 ** 20} MiB, and no engine knows its size`,
+  whole: `${MODE_LABELS.whole}: the whole input at once, so each engine makes its room first`,
+}
+
+const notesOn = (rowsLabel: string, rows: number): string => `What the numbers include
+Compare the engines inside one mode only. The two modes give them different work.
+  ${MODE_LABELS.streamed}       As from a pipe. All three copy each piece into a buffer, keep the start of a line until the rest comes,
+                 start with a small hash table and small arrays, and grow them as they go.
+  ${MODE_LABELS.whole}      Nothing is copied or grown in Native Blood, because it makes room for the most hashes that the
+                 bytes can hold. WebAssembly does the same, but first copies the whole input into its memory. TypeScript
+                 makes room for its arrays the same way and picks the size of its hash table from the usual length of a
+                 line, so that table can be smaller, and it grows when the guess was too low.
   Parse          From the bytes in memory to numbered commits and parents: the hex hashes, the hash table, the times.
-                 The two engines take the bytes in pieces of 1 MiB, and WebAssembly also copies each piece into its
-                 memory. The baseline takes them all at once, so it can size its arrays first.
   Build          Repeated parents, missing parents and the sorted list of edges.
-  Lane order     The branch tips and the lane number of each commit. No engine gets branch names.
-  rows(0, ${ROWS})  The first ${ROWS} rows, packed for drawing, on a view that has drawn them once before.
-                 WebAssembly also copies them out. The baseline draws no rows.
+  Lane order     The branch tips and the lane number of each commit. The two engines also sort the tips and pick a
+                 colour for each one, and TypeScript does neither. No engine gets branch names.
+  Whole load     Parse, build and lane order together.
+  ${rowsLabel.padEnd(13)}  The first ${rows} rows, packed for drawing, on a view that has drawn them once before.
+                 WebAssembly also copies them out. TypeScript draws no rows.
   First load     The first whole load of each process. In Node it includes compiling the hot code.
   CPU time       The time that all threads of the process ran. Wall time also counts waiting for a free core.
-  Peak memory    The most memory the system gave the process, as the system reports it. All three hold the whole
-                 input. Node itself is in two of them, so compare each one with the row for its input alone.
+  Peak memory    The most memory the system gave the process, as the system reports it. All three hold the whole input
+                 in both modes. Node itself is in two of them, so compare each one with the row for its input alone.
   Cold start     Compile is new WebAssembly.Module with the bytes of graph.wasm in memory. Start makes the instance, its
                  memory and an empty graph. V8 compiles most functions at their first call, which is in the first load.
 `
 
 export function report(records: Records, machine: Machine, measured: Measured): string {
-  const answer = measured.timed.native[0]!
+  const answer = measured.timed.streamed.native[0]!
+  const rows = Math.min(ROWS, answer.commits)
+  const rowsLabel = `rows(0, ${rows})`
   const count = (value: number): string => value.toLocaleString('en-US')
   const facts: Cells[] = [
     ['History', records.source],
@@ -58,24 +83,29 @@ export function report(records: Records, machine: Machine, measured: Measured): 
     ['Memory', `${Math.round(machine.memoryBytes / 2 ** 30)} GiB`],
     ['System', machine.system],
     ['Versions', machine.versions],
+    ['Builds', machine.builds],
     ['Repository', machine.commit],
     ['Load average', `${machine.load.toFixed(1)} over the last minute, at the start`],
   ]
   return [
     align(facts),
-    timeTable('CPU time', 'cpuNs', measured.timed),
-    timeTable('Wall time', 'wallNs', measured.timed),
     ...(machine.load < machine.cores ? [] : [busyNote(machine)]),
+    ...MODE_NAMES.flatMap((mode) => [
+      `${HEADINGS[mode]}\n`,
+      timeTable('CPU time', 'cpuNs', measured.timed[mode], rowsLabel),
+      timeTable('Wall time', 'wallNs', measured.timed[mode], rowsLabel),
+    ]),
     memoryTable(measured),
     startLine(measured.starts),
-    NOTES,
+    notesOn(rowsLabel, rows),
   ].join('\n')
 }
 
-function timeTable(title: string, clock: Clock, timed: Measured['timed']): string {
+function timeTable(title: string, clock: Clock, timed: ByEngine<Load[]>, rowsLabel: string): string {
   const rows: Cells[] = [['', ...ENGINES.map((engine) => LABELS[engine])]]
   const close: string[] = []
-  for (const [stage, pick] of Object.entries(STAGES)) {
+  const stages: typeof STAGES = { ...STAGES, [rowsLabel]: (load) => [load.rows] }
+  for (const [stage, pick] of Object.entries(stages)) {
     const summaries = ENGINES.map((engine) => summaryOf(timed[engine].map(pick), clock))
     rows.push([stage, ...summaries.map((summary) => (summary ? rangeText(summary) : 'none'))])
     if (stage === 'Whole load') rows.push(['First load', ...summaries.map((summary) => milliseconds(summary!.first))])
@@ -99,18 +129,21 @@ function busyNote({ load, cores }: Machine): string {
 }
 
 function memoryTable({ once, idle }: Measured): string {
-  const peaks = (runs: Record<EngineName, EngineRun>): string[] =>
+  const peaks = (runs: ByEngine<EngineRun>): string[] =>
     ENGINES.map((engine) => {
       const { peakBytes } = runs[engine]
       return peakBytes === null ? 'unknown' : `${Math.round(peakBytes / MB)}`
     })
-  const wasmBytes = once.wasm.loads[0]?.wasmBytes ?? 0
   const rows: Cells[] = [
     ['', ...ENGINES.map((engine) => LABELS[engine])],
-    ['One load', ...peaks(once)],
+    ...MODE_NAMES.map((mode): Cells => [`One load, ${MODE_LABELS[mode].toLowerCase()}`, ...peaks(once[mode])]),
     ['The input alone', ...peaks(idle)],
   ]
-  return `Peak memory of one process, in MB\n${align(rows)}The memory of graph.wasm itself grew to ${Math.round(wasmBytes / MB)} MB.\n`
+  const grown = MODE_NAMES.map((mode) => {
+    const wasmBytes = once[mode].wasm.loads[0]?.wasmBytes ?? 0
+    return `${Math.round(wasmBytes / MB)} MB ${MODE_LABELS[mode].toLowerCase()}`
+  })
+  return `Peak memory of one process, in MB\n${align(rows)}The memory of graph.wasm itself grew to: ${grown.join(', ')}.\n`
 }
 
 function startLine(starts: StartRun[]): string {

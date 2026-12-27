@@ -1,6 +1,6 @@
 namespace cli
 
-priv const BENCH_USAGE: str = "bench takes <records file> <number of loads> <hash seed> <number of rows>."
+priv const BENCH_USAGE: str = "bench takes <records file> <number of loads> <hash seed> <bytes in a piece, or 0 for all> <number of rows>."
 
 @derive(Copy)
 priv struct Moment {
@@ -14,16 +14,17 @@ pub fn run_bench(
 ) needs {
     std.sys.Clock, std.sys.Fs, std.sys.HostTelemetry, std.sys.Stdio
 } fails { Failure, std.sys.IoError } {
-    if args.len() != 4 {
+    if args.len() != 5 {
         fail usage_error(BENCH_USAGE.clone())
     }
     let loads = bench_number(args[1])?
     let seed = bench_number(args[2])?
-    let most_rows = bench_number(args[3])?
+    let piece_bytes = bench_number(args[3])?
+    let most_rows = bench_number(args[4])?
     let bytes = read_records(args[0])?
     let texts: Vec<str> = []
     for _ in 0..loads {
-        texts.push(load_once(bytes, seed, most_rows)?)
+        texts.push(load_once(bytes, seed, piece_bytes, most_rows)?)
     }
     let peak = match std.perf.peak_rss_bytes() {
         .Some(peak) => "$peak"
@@ -52,18 +53,15 @@ priv fn read_records(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure 
 priv fn load_once(
     bytes: [u8],
     seed: u64,
+    piece_bytes: u64,
     most_rows: u64
 ) -> str needs { std.sys.Clock, std.sys.HostTelemetry } fails { Failure } {
     let started = moment_now()
     let graph = new_graph(seed)
-    let at: u64 = 0
-    while at < bytes.len() {
-        let end = std.num.min(at + PIECE_BYTES, bytes.len())
-        while end < bytes.len() && bytes[end - 1] != '\n' {
-            end += 1
-        }
-        add_records(mut graph, bytes[at..end])?
-        at = end
+    if piece_bytes == 0 {
+        add_records(mut graph, bytes)?
+    } else {
+        add_pieces(mut graph, bytes, piece_bytes)?
     }
     let parsed = moment_now()
     build_edges(mut graph)?
@@ -89,6 +87,19 @@ priv fn load_once(
         "\"checksum\":${lane_checksum(graph)}"
     ]
     "{${std.text.join(fields, ",")}}"
+}
+
+/// Copies each piece into a buffer, as `read_graph` does with what it reads from a pipe.
+priv fn add_pieces(mut graph: Graph, bytes: [u8], piece_bytes: u64) fails { Failure } {
+    let input = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + piece_bytes, bytes.len())
+        input.push_bytes(bytes[at..end])
+        take_lines(mut graph, mut input)?
+        at = end
+    }
+    add_records(mut graph, input.view_of())?
 }
 
 priv fn moment_now() -> Moment needs { std.sys.Clock, std.sys.HostTelemetry } {

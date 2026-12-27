@@ -14,9 +14,9 @@ export interface StartRun {
   start: Time
 }
 
-const LOADERS: Record<string, (bytes: Uint8Array, seed: number) => Load> = { wasm: loadWasm, baseline: loadBaseline }
+const LOADERS: Record<string, typeof loadBaseline> = { wasm: loadWasm, baseline: loadBaseline }
 
-function runLoads(engine: string, path: string, count: number, seed: number): EngineRun {
+function runLoads(engine: string, path: string, count: number, seed: number, pieceBytes: number): EngineRun {
   const load = LOADERS[engine]
   if (!load) throw new Error(`There is no engine ${engine}.`)
   const bytes = readFileSync(path)
@@ -24,7 +24,7 @@ function runLoads(engine: string, path: string, count: number, seed: number): En
   for (let i = 0; i < count; i++) {
     // The garbage of one load must not slow the next one down.
     globalThis.gc?.()
-    loads.push(load(bytes, seed))
+    loads.push(load(bytes, seed, pieceBytes))
   }
   return { loads, peakBytes: process.resourceUsage().maxRSS * 1024 }
 }
@@ -39,9 +39,10 @@ function runStart(): StartRun {
   return { compile: between(began, compiled), start: between(compiled, now()) }
 }
 
-const [mode = '', path = '', count = '', seed = ''] = process.argv.slice(2)
+const [task = '', path = '', ...numbers] = process.argv.slice(2)
+const [count = 0, seed = 0, pieceBytes = 0] = numbers.map(Number)
 try {
-  console.log(JSON.stringify(mode === 'start' ? runStart() : runLoads(mode, path, Number(count), Number(seed))))
+  console.log(JSON.stringify(task === 'start' ? runStart() : runLoads(task, path, count, seed, pieceBytes)))
 } catch (error) {
   console.error(error instanceof Error ? error.message.split('\n')[0] : String(error))
   process.exitCode = 1
