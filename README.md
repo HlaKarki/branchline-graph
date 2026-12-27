@@ -321,7 +321,7 @@ Too close to compare, because the ranges overlap:
 All 3 engines give the same lanes on the 1,531,081 commits. These are the CPU times of a whole load:
 
 - **Streamed:** native Blood took 0.46 to 0.52 s, WebAssembly 0.65 to 0.83 s and TypeScript 0.50 to 0.68 s. Native Blood and TypeScript are too close to compare, and so are WebAssembly and TypeScript. WebAssembly was slower than native Blood in every load.
-- **In one piece:** native Blood took 0.47 to 0.51 s, WebAssembly 0.65 to 1.38 s and TypeScript 0.43 to 0.71 s. The same pairs are too close to compare, and WebAssembly was again slower than native Blood in every load.
+- **In one piece:** native Blood took 0.47 to 0.51 s, WebAssembly 0.65 to 1.38 s and TypeScript 0.43 to 0.71 s. TypeScript had the shortest single load. The same pairs are too close to compare, and WebAssembly was again slower than native Blood in every load.
 
 Packing 2,000 rows in WebAssembly took 2.6 ms of CPU time at best, and 9.5 ms at worst.
 
