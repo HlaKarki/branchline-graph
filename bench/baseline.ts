@@ -132,7 +132,7 @@ function newStore(seed: number): Store {
     time: new Float64Array(0),
     hashOfRow: new Int32Array(0),
     rowOfHash: new Int32Array(0),
-    parentStart: new Int32Array(1),
+    parentStart: new Int32Array(0),
     parents: new Int32Array(0),
   }
 }
