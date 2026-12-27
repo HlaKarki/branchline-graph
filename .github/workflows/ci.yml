@@ -51,7 +51,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
 
-      # Apple's Clang has no WebAssembly target.
+      # Only Apple clang 21 was tried, and the runner can have an older one, so this uses the LLVM of Homebrew.
       - name: Install Clang and wasm-ld on macOS
         if: runner.os == 'macOS'
         run: |
