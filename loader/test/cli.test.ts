@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import manifest from '../package.json' with { type: 'json' }
 import { colorOf } from '../src/index.js'
+import { makeHistory } from './history.js'
 import { LIMIT, TIME_LIMIT } from './support.js'
 
 // One test starts a command up to 14 times.
@@ -60,6 +61,23 @@ const hashOf = (n: number): string => n.toString(16).padStart(40, '0')
 const logOf = (name: string): Blob => Bun.file(golden(`${name}.records`))
 const textOf = (name: string): Promise<string> => Bun.file(golden(`${name}.txt`)).text()
 const refsArgs = ({ name, refs }: { name: string; refs: boolean }): string[] => (refs ? ['--refs', golden(`${name}.refs`)] : [])
+
+test('the native command loads a whole input in less memory than 1.5 times its size', async () => {
+  const { log } = makeHistory(2, 100_000)
+  const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+  try {
+    const records = join(folder, 'records')
+    await Bun.write(records, log)
+    const peakOf = async (loads: number): Promise<number> => {
+      const { code, out } = await run([...native, 'bench', records, String(loads), '1', '0', '1'], 'ignore')
+      expect(code).toBe(0)
+      return JSON.parse(out).peakBytes
+    }
+    expect((await peakOf(1)) - (await peakOf(0))).toBeLessThan(1.5 * log.length)
+  } finally {
+    await rm(folder, { recursive: true })
+  }
+})
 
 describe('draw prints the stored text', () => {
   for (const history of HISTORIES) {

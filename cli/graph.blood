@@ -71,8 +71,14 @@ pub fn new_canvas() -> Canvas {
 }
 
 priv fn grow<T: std.Copy>(mut array: Vec<T>, length: u64, move value: T) {
-    if array.len() < length {
-        array.append_copy(Vec.filled(length - array.len(), move value))
+    // New zeros take no memory until something writes them, and a push writes them.
+    if array.len() == 0 {
+        array = Vec.filled(length, move value)
+    } else if array.len() < length {
+        array.reserve(length - array.len())
+        while array.len() < length {
+            array.push(value)
+        }
     }
 }
 
