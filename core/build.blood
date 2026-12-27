@@ -1,0 +1,216 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/permanent/{PermanentLinearGraphBuilder,PermanentLinearGraphImpl,DuplicateParentFixer}.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace core
+
+priv const ST_NOT_LOADED: u64 = 5
+priv const ST_EDGES: u64 = 6
+
+priv const EDGE_USUAL: u8 = 0
+priv const EDGE_NOT_LOADED: u8 = 2
+
+/// Call it once per log, because `parents` stops holding hash ids. An error code leaves every array as it was.
+pub fn resolve_parents(
+    mut st: [u64],
+    mut node_of_hash: [i32],
+    mut parent_start: [u32],
+    mut parents: [i32],
+    mut not_loaded: [u32]
+) -> i64 {
+    let code = check_parent_runs(st, parent_start, parents)
+    if code < 0 {
+        return code
+    }
+    let hashes = st[ST_HASHES]
+    if node_of_hash.len() < hashes {
+        return TOO_SMALL
+    }
+    let missing: u64 = 0
+    for id in 0..hashes {
+        let node = node_of_hash[id]
+        if node == -1 {
+            missing += 1
+        } else if node < 0 || node.to_u64() >= st[ST_COMMITS] {
+            return OUT_OF_RANGE
+        }
+    }
+    for i in 0..st[ST_LINKS] {
+        if parents[i] < 0 || parents[i].to_u64() >= hashes {
+            return OUT_OF_RANGE
+        }
+    }
+    if not_loaded.len() < missing {
+        return TOO_SMALL
+    }
+
+    drop_repeated_parents(mut st, mut node_of_hash, mut parent_start, mut parents)
+    let k: u64 = 0
+    for id in 0..hashes {
+        if node_of_hash[id] == -1 {
+            not_loaded[k] = id.to_u32()
+            node_of_hash[id] = -2 - k.to_i32()
+            k += 1
+        }
+    }
+    for i in 0..st[ST_LINKS] {
+        parents[i] = node_of_hash[parents[i].to_u64()]
+    }
+    st[ST_NOT_LOADED] = missing
+    missing.to_i64()
+}
+
+pub fn count_edges(st: [u64], parent_start: [u32], parents: [i32]) -> i64 {
+    let code = check_parent_runs(st, parent_start, parents)
+    if code < 0 {
+        return code
+    }
+    let entries: i64 = 0
+    for row in 0..st[ST_COMMITS] {
+        for i in parent_start[row].to_u64()..parent_start[row + 1].to_u64() {
+            let node = parents[i]
+            if node < -1 {
+                entries += 1
+            } else if node >= 0 && node.to_u64() > row && node.to_u64() < st[ST_COMMITS] {
+                entries += 2
+            } else {
+                return OUT_OF_RANGE
+            }
+        }
+    }
+    entries
+}
+
+pub fn build_graph(
+    mut st: [u64],
+    parent_start: [u32],
+    parents: [i32],
+    mut edge_start: [u32],
+    mut edge_node: [i32],
+    mut edge_kind: [u8]
+) -> i64 {
+    let entries = count_edges(st, parent_start, parents)
+    if entries < 0 {
+        return entries
+    }
+    let n = st[ST_COMMITS]
+    let size = entries.to_u64()
+    if edge_start.len() <= n || edge_node.len() < size || edge_kind.len() < size {
+        return TOO_SMALL
+    }
+    start_edge_runs(n, parent_start, parents, mut edge_start)
+    // Every child is above its parent, so the entries of a row that point up are all in place when its turn comes.
+    for row in 0..n {
+        let own = parents[parent_start[row].to_u64()..parent_start[row + 1].to_u64()]
+        add_parents(row, own, mut edge_start, mut edge_node, mut edge_kind)
+        add_to_parents(row, own, mut edge_start, mut edge_node, mut edge_kind)
+    }
+    st[ST_EDGES] = size
+    entries
+}
+
+priv fn check_parent_runs(st: [u64], parent_start: [u32], parents: [i32]) -> i64 {
+    if st.len() < ST_LEN || parent_start.len() <= st[ST_COMMITS] || parents.len() < st[ST_LINKS] {
+        return TOO_SMALL
+    }
+    if parent_start[0] != 0 || parent_start[st[ST_COMMITS]].to_u64() != st[ST_LINKS] {
+        return OUT_OF_RANGE
+    }
+    for row in 0..st[ST_COMMITS] {
+        if parent_start[row] > parent_start[row + 1] {
+            return OUT_OF_RANGE
+        }
+    }
+    0
+}
+
+priv fn drop_repeated_parents(
+    mut st: [u64],
+    mut node_of_hash: [i32],
+    mut parent_start: [u32],
+    mut parents: [i32]
+) {
+    let kept: u64 = 0
+    let from: u64 = 0
+    for row in 0..st[ST_COMMITS] {
+        let to = parent_start[row + 1].to_u64()
+        let first = kept
+        for i in from..to {
+            let id = parents[i].to_u64()
+            // A node below -1 marks a parent this row already has, so a row with many parents needs no second search.
+            if node_of_hash[id] >= -1 {
+                node_of_hash[id] = -3 - node_of_hash[id]
+                parents[kept] = parents[i]
+                kept += 1
+            }
+        }
+        for i in first..kept {
+            let id = parents[i].to_u64()
+            node_of_hash[id] = -3 - node_of_hash[id]
+        }
+        parent_start[row + 1] = kept.to_u32()
+        from = to
+    }
+    st[ST_LINKS] = kept
+}
+
+// While the rows fill, `edge_start[row + 1]` is the next free entry of `row`, and it ends as the start of the next row.
+priv fn start_edge_runs(n: u64, parent_start: [u32], parents: [i32], mut edge_start: [u32]) {
+    edge_start[0] = 0
+    for row in 0..n {
+        edge_start[row + 1] = parent_start[row + 1] - parent_start[row]
+    }
+    for i in 0..parent_start[n].to_u64() {
+        if parents[i] >= 0 {
+            edge_start[parents[i].to_u64() + 1] += 1
+        }
+    }
+    let total: u32 = 0
+    for row in 0..n {
+        let size = edge_start[row + 1]
+        edge_start[row + 1] = total
+        total += size
+    }
+}
+
+priv fn add_parents(row: u64, own: [i32], mut edge_start: [u32], mut edge_node: [i32], mut edge_kind: [u8]) {
+    let first = edge_start[row + 1].to_u64()
+    let missing: u64 = 0
+    for i in 0..own.len() {
+        if own[i] < 0 {
+            edge_node[first + missing] = own[i]
+            missing += 1
+        }
+    }
+    std.slice.sort_unstable_by(mut edge_node[first..first + missing], { a, b => b.cmp(a) })
+    // The sorted parents wait at the front of the run, so fill from the back to read each one before its entry is written.
+    let i = own.len()
+    while i > 0 {
+        i -= 1
+        if own[i] < 0 {
+            missing -= 1
+            edge_node[first + i] = edge_node[first + missing]
+            edge_kind[first + i] = EDGE_NOT_LOADED
+        } else {
+            edge_node[first + i] = own[i]
+            edge_kind[first + i] = EDGE_USUAL
+        }
+    }
+    edge_start[row + 1] = (first + own.len()).to_u32()
+}
+
+priv fn add_to_parents(row: u64, own: [i32], mut edge_start: [u32], mut edge_node: [i32], mut edge_kind: [u8]) {
+    for i in 0..own.len() {
+        if own[i] < 0 {
+            continue
+        }
+        let parent = own[i].to_u64()
+        let at = edge_start[parent + 1].to_u64()
+        edge_kind[at] = EDGE_USUAL
+        edge_start[parent + 1] += 1
+        if own.len() == 1 && parent == row + 1 {
+            let first = edge_start[row + 1].to_u64()
+            std.slice.copy_within(mut edge_node, first + 1, first, at - first)
+            edge_node[first] = row.to_i32()
+        } else {
+            edge_node[at] = row.to_i32()
+        }
+    }
+}

@@ -1,0 +1,97 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/permanent/GraphBuilderTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace fixtures
+
+priv fn build_commits(commits: CommitFixture) -> GraphFixture {
+    let n = commits.ids.len()
+    let hashes = n + commits.not_loaded.len()
+    let st: [u64; 8] = [n, hashes, commits.parents.len(), 0, 0, 0, 0, 0]
+    // The core drops repeated parents while it still has hash ids, so number the rows first and the other names after them.
+    let node_of_hash: Vec<i32> = []
+    for id in 0..hashes {
+        node_of_hash.push(if id < n { id.to_i32() } else { -1 })
+    }
+    let parents: Vec<i32> = []
+    for node in commits.parents {
+        parents.push(if node < 0 { n.to_i32() - node - 2 } else { node })
+    }
+    let parent_start = commits.parent_start.clone()
+    let not_loaded: Vec<u32> = Vec.filled(commits.not_loaded.len(), 99)
+    let missing = core.resolve_parents(mut st, mut node_of_hash, mut parent_start, mut parents, mut not_loaded)
+    assert missing == commits.not_loaded.len().to_i64()
+    for k in 0..not_loaded.len() {
+        assert not_loaded[k].to_u64() == n + k
+    }
+
+    let entries = core.count_edges(st, parent_start, parents)
+    assert entries >= 0
+    let edge_start: Vec<u32> = Vec.filled(n + 1, 99)
+    let edge_node: Vec<i32> = Vec.filled(entries.to_u64(), 99)
+    let edge_kind: Vec<u8> = Vec.filled(entries.to_u64(), 99)
+    assert core.build_graph(mut st, parent_start, parents, mut edge_start, mut edge_node, mut edge_kind) == entries
+    GraphFixture { node_kind: Vec.filled(n, 'U'), edge_start, edge_node, edge_kind }
+}
+
+priv fn built_text(text: str) -> str fails { BadLine, std.Malformed, std.Overflow } {
+    let commits = parse_commits(text)?
+    let graph = build_commits(commits)
+    graph_to_text(commits.ids.len(), graph.edge_start, graph.edge_node, graph.edge_kind, commits.not_loaded)?
+}
+
+test "graphBuilder duplicateParents" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "duplicateParents")?)? == read_out("graphBuilder", "duplicateParents")?
+    }
+}
+
+test "graphBuilder manyDownNodes" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "manyDownNodes")?)? == read_out("graphBuilder", "manyDownNodes")?
+    }
+}
+
+test "graphBuilder manyNodes" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "manyNodes")?)? == read_out("graphBuilder", "manyNodes")?
+    }
+}
+
+test "graphBuilder manyUpNodes" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "manyUpNodes")?)? == read_out("graphBuilder", "manyUpNodes")?
+    }
+}
+
+test "graphBuilder notFullGraph" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "notFullGraph")?)? == read_out("graphBuilder", "notFullGraph")?
+    }
+}
+
+test "graphBuilder oneNode" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "oneNode")?)? == read_out("graphBuilder", "oneNode")?
+    }
+}
+
+test "graphBuilder oneNodeNotFullGraph" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "oneNodeNotFullGraph")?)? == read_out("graphBuilder", "oneNodeNotFullGraph")?
+    }
+}
+
+test "graphBuilder parentsOrder" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "parentsOrder")?)? == read_out("graphBuilder", "parentsOrder")?
+    }
+}
+
+test "graphBuilder simple" {
+    provide { std.sys.Host } {
+        assert built_text(read_in("graphBuilder", "simple")?)? == read_out("graphBuilder", "simple")?
+    }
+}
+
+test "graphBuilder puts the first seen of two parents that are not loaded first" {
+    let text = built_text("a0|-\na1|-e\na2|-\na3|-d e")?
+    assert text == "0_U|-\n1_U|-1:n:-14_N\n2_U|-\n3_U|-3:n:-14_N 3:n:-13_N"
+}

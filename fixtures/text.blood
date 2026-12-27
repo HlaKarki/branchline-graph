@@ -1,4 +1,4 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/parser/{CommitParser,LinearGraphParser,EdgeNodeCharConverter}.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{StrUtils.kt,parser/{CommitParser,LinearGraphParser,EdgeNodeCharConverter}.java} at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace fixtures
 
 pub struct BadLine {
@@ -123,6 +123,34 @@ pub fn parse_graph(text: str) -> GraphFixture fails { BadLine } {
         edge_start.push(edge_node.len().to_u32())
     }
     GraphFixture { node_kind, edge_start, edge_node, edge_kind }
+}
+
+/// `names[k]` is the hexadecimal name of the parent numbered `-(k + 2)`. Takes edge kinds 0 and 2 only.
+pub fn graph_to_text(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    names: [str]
+) -> str fails { std.Malformed, std.Overflow } {
+    let lines: Vec<str> = []
+    for row in 0..n {
+        let edges: Vec<str> = []
+        for i in edge_start[row].to_u64()..edge_start[row + 1].to_u64() {
+            let node = edge_node[i]
+            if edge_kind[i] == 2 {
+                let target = -std.num.parse_i64_radix(names[(-2 - node).to_u64()], 16)?
+                edges.push("$row:n:${target}_N")
+            } else {
+                assert edge_kind[i] == 0
+                let up = std.num.min(row, node.to_u64())
+                let down = std.num.max(row, node.to_u64())
+                edges.push("$up:$down:n_U")
+            }
+        }
+        lines.push("${row}_U|-${std.text.join(edges, " ")}")
+    }
+    std.text.join(lines, "\n")
 }
 
 priv fn parse_records(text: str) -> Vec<Record> fails { BadLine } {
