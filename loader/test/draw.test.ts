@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
-import { Graph, unpackRows, type View } from '../src/index.js'
+import { Graph, unpackRows, type Row, type View } from '../src/index.js'
 import { textLines } from '../src/text.js'
 import { makeHistory } from './history.js'
 import { bytesOf, errorOf, wasm } from './support.js'
 
 const SEEDS = 100
+const ROW_INTS = 3
+const ELEMENT_INTS = 8
+const EDGE_NOT_LOADED = 2
 const [UP, DOWN, LEFT, RIGHT] = [1, 2, 4, 8]
 const STROKES: Record<string, number> = {
   '│': UP | DOWN,
@@ -21,6 +24,8 @@ const STROKES: Record<string, number> = {
 interface DrawnRow {
   commit: number
   text: string
+  /** The colour number of each character of `text`. */
+  colors: number[]
   /** The connector lines between the row and the next one. */
   connectors: string[]
 }
@@ -36,7 +41,7 @@ function drawnRows(drawn: Int32Array): DrawnRow[] {
   for (const { commit, cells } of textLines(drawn)) {
     const text = String.fromCodePoint(...cells.filter((_, i) => i % 2 === 0))
     if (commit === undefined) rows.at(-1)!.connectors.push(text)
-    else rows.push({ commit, text, connectors: [] })
+    else rows.push({ commit, text, colors: [...cells.filter((_, i) => i % 2 === 1)], connectors: [] })
   }
   return rows
 }
@@ -107,14 +112,50 @@ function readLinks(row: DrawnRow, next: DrawnRow): string[] {
   return [...new Set(paths.map((path) => path.join(' ')))].sort()
 }
 
-function expectSameLinks(view: View, name: string): void {
+/** The columns of each row that have a line to a parent that is not loaded, which `unpackRows` does not tell. */
+function notLoadedColumns(packed: Int32Array): Set<number>[] {
+  const rows: Set<number>[] = []
+  for (let at = 0; at < packed.length; ) {
+    const elements = Array.from({ length: packed[at + 2]! }, (_, i) => at + ROW_INTS + i * ELEMENT_INTS)
+    rows.push(new Set(elements.filter((element) => packed[element + 7] === EDGE_NOT_LOADED).map((element) => packed[element + 1]!)))
+    at += ROW_INTS + elements.length * ELEMENT_INTS
+  }
+  return rows
+}
+
+/** The glyph and the colour that a packed row asks for at each column. */
+function wantedCells({ dot, lines }: Row, notLoaded: Set<number>): [glyph: string, color: number][] {
+  const columns = 1 + Math.max(dot.column, ...lines.map(({ column }) => column))
+  return Array.from({ length: columns }, (_, column) => {
+    if (column === dot.column) return ['●', dot.color]
+    const here = lines.filter((line) => line.column === column)
+    const colors = new Set(here.map(({ color }) => color))
+    expect(colors.size).toBe(1)
+    const [color] = colors
+    const [down, up] = (['down', 'up'] as const).map((direction) => here.find((line) => line.direction === direction))
+    if (notLoaded.has(column)) return ['○', color!]
+    if (down?.arrow) return [down.terminal ? '↓' : '▼', color!]
+    if (up?.arrow) return [up.terminal ? '↑' : '▲', color!]
+    return [down && up ? '│' : down ? '╷' : '╵', color!]
+  })
+}
+
+/** Returns the glyphs it found in the rows. */
+function expectSamePicture(view: View, name: string): Set<string> {
   const drawn = drawnRows(view.draw(0, view.rowCount))
-  const rows = unpackRows(view.rows(0, view.rowCount))
+  const packed = view.rows(0, view.rowCount)
+  const rows = unpackRows(packed)
+  const notLoaded = notLoadedColumns(packed)
+  const glyphs = new Set<string>()
   expect(drawn.map(({ commit }) => commit)).toEqual(rows.map(({ commit }) => commit))
   for (let i = 0; i < rows.length; i++) {
-    const { dot, lines } = rows[i]!
+    const { lines } = rows[i]!
     const { text } = drawn[i]!
-    if (columnOf(text, '●') !== dot.column || text.split('●').length !== 2) throw new Error(`${name}, row ${i}: "${text}"`)
+    const cells = wantedCells(rows[i]!, notLoaded[i]!)
+    const row = cells.map((cell) => cell.join(' ')).join(',   0, ')
+    const drawnRow = [...text].map((glyph, at) => `${glyph} ${drawn[i]!.colors[at]}`).join(', ')
+    if (drawnRow !== row) throw new Error(`${name}, row ${i}: wanted ${row}, and the picture shows ${drawnRow}`)
+    for (const [glyph] of cells) glyphs.add(glyph)
     if (i + 1 === rows.length) break
     const links = lines.filter((line) => line.direction === 'down' && !line.terminal)
     const wanted = [...new Set(links.map(({ column, otherColumn }) => `${column} ${otherColumn}`))].sort()
@@ -124,17 +165,24 @@ function expectSameLinks(view: View, name: string): void {
       throw new Error(`${name}, row ${i}: wanted ${wanted}, and the picture shows ${found}\n${picture}`)
     }
   }
+  return glyphs
 }
 
 describe('the picture', () => {
-  test('shows the lines of the packed rows and no others', () => {
+  test('shows the glyphs, the colours and the lines of the packed rows and no others', () => {
+    const glyphs = new Set<string>()
     for (let seed = 0; seed < SEEDS; seed++) {
       const { log, refs } = makeHistory(seed, 200)
       const graph = load(log, refs)
       const view = graph.view()
-      expectSameLinks(view, `Seed ${seed}`)
+      for (const hidden of [true, false]) {
+        view.setLongLinesHidden(hidden)
+        const found = expectSamePicture(view, `Seed ${seed}, long lines ${hidden ? 'hidden' : 'shown'}`)
+        for (const glyph of found) glyphs.add(glyph)
+      }
       graph.free()
     }
+    expect([...glyphs].sort()).toEqual([...'●○│↑↓▲▼'].sort())
   }, 60_000)
 
   test('leads from each commit to its parents, to a cut or to a hollow dot', () => {

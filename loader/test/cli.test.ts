@@ -1,4 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -8,14 +9,18 @@ import { colorOf } from '../src/index.js'
 // Starting Node takes seconds on a busy machine, and a test starts it up to 14 times.
 const TIME_LIMIT = 60_000
 setDefaultTimeout(2 * TIME_LIMIT)
+// Only the direct child is stopped, so a shell line has to exec the command.
+const LIMIT = { timeout: TIME_LIMIT, killSignal: 'SIGKILL' } as const
 
 const golden = (name: string): string => fileURLToPath(new URL(`golden/${name}`, import.meta.url))
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url))
 const node = ['node', cli]
 const native = [fileURLToPath(new URL('../../build/branchline-graph', import.meta.url))]
 
-// NO_COLOR and FORCE_COLOR from the terminal that runs the tests must not reach the command.
-const { NO_COLOR: _, FORCE_COLOR: __, ...env } = process.env
+// The colour variables change what the command prints, and GIT_DIR would send the tag test to another repository.
+const env = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => name !== 'NO_COLOR' && name !== 'FORCE_COLOR' && !name.startsWith('GIT_')),
+)
 
 interface Result {
   code: number | null
@@ -26,7 +31,7 @@ interface Result {
 type Input = Blob | ReadableStream<Uint8Array> | 'ignore'
 
 async function run(cmd: string[], stdin: Input, extra: Record<string, string> = {}): Promise<Result> {
-  const child = Bun.spawn(cmd, { stdin, stdout: 'pipe', stderr: 'pipe', env: { ...env, ...extra }, timeout: TIME_LIMIT })
+  const child = Bun.spawn(cmd, { stdin, stdout: 'pipe', stderr: 'pipe', env: { ...env, ...extra }, ...LIMIT })
   const [out, err] = await Promise.all([child.stdout, child.stderr].map((stream) => new Response(stream).text()))
   await child.exited
   return { code: child.exitCode, out: out!, err: err! }
@@ -38,7 +43,7 @@ async function runInTerminal(line: string, args: string[], extra: Record<string,
   const decoder = new TextDecoder()
   const child = Bun.spawn(['sh', '-c', line, 'sh', ...args], {
     env: { ...env, TERM: 'xterm-256color', ...extra },
-    timeout: TIME_LIMIT,
+    ...LIMIT,
     terminal: { cols: 80, rows: 24, data: (_, data) => void (out += decoder.decode(data, { stream: true })) },
   })
   await child.exited
@@ -130,7 +135,7 @@ describe('refs', () => {
 
 describe('--color', () => {
   const escapes = /\x1b\[[0-9;]*m/g
-  const draw = '"$@" < "$LOG"'
+  const draw = 'exec "$@" < "$LOG"'
   const extra = { LOG: golden('small.records') }
   const args = [...node, 'draw', '--refs', golden('small.refs')]
 
@@ -180,7 +185,7 @@ describe('a mistake prints one line and no stack trace', () => {
 
   for (const [name, cmd] of [['Node', node], ['native', native]] as const) {
     test(`with no pipe, from the ${name} command`, async () => {
-      expect(await runInTerminal('"$@"', [...cmd, 'draw'])).toMatchObject({ code: 2, out: noInput })
+      expect(await runInTerminal('exec "$@"', [...cmd, 'draw'])).toMatchObject({ code: 2, out: noInput })
     })
 
     test(`for the plain output of git log, from the ${name} command`, async () => {
@@ -194,7 +199,7 @@ describe('a mistake prints one line and no stack trace', () => {
         stdout: 'pipe',
         stderr: 'pipe',
         env,
-        timeout: TIME_LIMIT,
+        ...LIMIT,
       })
       // The input stays open until the command has stopped, so a command that waits for it runs into the time limit.
       expect(await child.exited).toBe(1)
@@ -233,9 +238,9 @@ describe('a mistake prints one line and no stack trace', () => {
 
     test(`but a pipe that closes early is no mistake for the ${name} command`, async () => {
       const log = Array.from({ length: 40_000 }, (_, i) => `${hashOf(i)} 1 ${hashOf(i + 1)}\n`)
-      const line = '{ "$@"; echo "exit $?" >&2; } | head -40'
-      const { out, err } = await run(['sh', '-c', line, 'sh', ...cmd, 'draw'], new Blob(log))
-      expect(err).toBe('exit 0\n')
+      const line = 'exec "$@" > >(head -40)'
+      const { code, out, err } = await run(['bash', '-c', line, 'bash', ...cmd, 'draw'], new Blob(log))
+      expect({ code, err }).toEqual({ code: 0, err: '' })
       expect(out.trimEnd().split('\n').length).toBe(40)
     })
 
@@ -267,17 +272,21 @@ describe('help', () => {
     const line = out.split('\n').find((text) => text.includes('git for-each-ref'))!.trim().replace(/ > \S+$/, '')
     const script = `
       git init -q -b main "$REPO" && cd "$REPO" || exit 1
-      git commit -q --allow-empty -m one && git tag -f light && git tag -f -a -m one annotated || exit 1
+      git commit -q --allow-empty -m one && git tag light && git tag -a -m one annotated || exit 1
       echo refs:
       git rev-parse HEAD
       ${line}`
     const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't' }
     const config = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
-    const REPO = join(tmpdir(), 'branchline-graph-tag-test')
-    const listed = await run(['sh', '-c', script], 'ignore', { ...who, ...config, REPO })
-    expect(listed.code).toBe(0)
-    const [commit, ...refs] = listed.out.split('refs:\n')[1]!.trimEnd().split('\n')
-    expect(refs).toEqual([`${commit} refs/heads/main`, `${commit} refs/tags/annotated`, `${commit} refs/tags/light`])
+    const REPO = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    try {
+      const listed = await run(['sh', '-c', script], 'ignore', { ...who, ...config, REPO })
+      expect(listed.code).toBe(0)
+      const [commit, ...refs] = listed.out.split('refs:\n')[1]!.trimEnd().split('\n')
+      expect(refs).toEqual([`${commit} refs/heads/main`, `${commit} refs/tags/annotated`, `${commit} refs/tags/light`])
+    } finally {
+      await rm(REPO, { recursive: true })
+    }
   })
 
   test('--version prints the version of the package', async () => {
