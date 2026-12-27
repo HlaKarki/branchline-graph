@@ -106,16 +106,20 @@ priv fn check_edges(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8]
     }
     for row in 0..n {
         for i in edge_start[row].to_u64()..edge_start[row + 1].to_u64() {
-            if edge_kind[i] > EDGE_ARROW_DOWN {
-                return OUT_OF_RANGE
-            }
-            let node = edge_node[i]
-            if joins_rows(edge_kind[i]) && (node < 0 || node.to_u64() >= n || node.to_u64() == row) {
+            if !is_valid_entry(n, row, edge_node[i], edge_kind[i]) {
                 return OUT_OF_RANGE
             }
         }
     }
     0
+}
+
+priv fn is_valid_entry(n: u64, row: u64, node: i32, kind: u8) -> bool {
+    if joins_rows(kind) {
+        node >= 0 && node.to_u64() < n && node.to_u64() != row
+    } else {
+        kind <= EDGE_ARROW_DOWN
+    }
 }
 
 priv fn joins_rows(kind: u8) -> bool {

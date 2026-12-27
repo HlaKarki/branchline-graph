@@ -1,0 +1,165 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils,impl/print/EdgesInRowTest}.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace fixtures
+
+priv fn row_edges(graph: GraphFixture, row: u64) -> Vec<i32> {
+    let n = graph.node_kind.len()
+    let need: [u64; 2] = [99, 99]
+    let out: Vec<i32> = []
+    let measured = core.edges_in_row(n, graph.edge_start, graph.edge_node, graph.edge_kind, row, mut out, mut need)
+    assert measured == 0 || measured == core.TOO_SMALL
+    out = Vec.filled(need[0], 99)
+    let count = core.edges_in_row(n, graph.edge_start, graph.edge_node, graph.edge_kind, row, mut out, mut need)
+    assert count * 3 == out.len().to_i64()
+    out
+}
+
+priv fn row_edges_text(text: str) -> str fails { BadLine } {
+    let graph = parse_graph(text)?
+    std.text.join([edges_to_text(row_edges(graph, row)) for row in 0..graph.node_kind.len()], "\n")
+}
+
+test "edgesInRow longGraph" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "longGraph")?)? == read_out("edgesInRow", "longGraph")?
+    }
+}
+
+test "edgesInRow manyDownNodes" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "manyDownNodes")?)? == read_out("edgesInRow", "manyDownNodes")?
+    }
+}
+
+test "edgesInRow manyNodes" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "manyNodes")?)? == read_out("edgesInRow", "manyNodes")?
+    }
+}
+
+test "edgesInRow manyUpNodes" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "manyUpNodes")?)? == read_out("edgesInRow", "manyUpNodes")?
+    }
+}
+
+test "edgesInRow notFullGraph" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "notFullGraph")?)? == read_out("edgesInRow", "notFullGraph")?
+    }
+}
+
+test "edgesInRow notLoadNode" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "notLoadNode")?)? == read_out("edgesInRow", "notLoadNode")?
+    }
+}
+
+test "edgesInRow oneNode" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "oneNode")?)? == read_out("edgesInRow", "oneNode")?
+    }
+}
+
+test "edgesInRow oneNodeNotFullGraph" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "oneNodeNotFullGraph")?)? == read_out("edgesInRow", "oneNodeNotFullGraph")?
+    }
+}
+
+test "edgesInRow simple" {
+    provide { std.sys.Host } {
+        assert row_edges_text(read_in("edgesInRow", "simple")?)? == read_out("edgesInRow", "simple")?
+    }
+}
+
+test "edgesInRow drops an edge 1500 rows from both of its ends" {
+    let lines: Vec<str> = ["0_U|-1_U 2999_U"]
+    for row in 1..2999 {
+        lines.push("${row}_U|-${row + 1}_U")
+    }
+    lines.push("2999_U|-")
+    let graph = parse_graph(std.text.join(lines, "\n"))?
+    assert edges_to_text(row_edges(graph, 500)) == "0_2999_U"
+    assert edges_to_text(row_edges(graph, 1500)) == "none"
+    assert edges_to_text(row_edges(graph, 2500)) == "0_2999_U"
+}
+
+priv fn normal_edges(graph: GraphFixture, row: u64, down: bool) -> Vec<(i32, i32, i32)> {
+    let edges: Vec<(i32, i32, i32)> = []
+    for i in graph.edge_start[row].to_u64()..graph.edge_start[row + 1].to_u64() {
+        let other = graph.edge_node[i]
+        let kind = graph.edge_kind[i].to_i32()
+        if kind < 2 && (other > row.to_i32()) == down {
+            edges.push(if down { (row.to_i32(), other, kind) } else { (other, row.to_i32(), kind) })
+        }
+    }
+    edges
+}
+
+priv fn step(live: Vec<(i32, i32, i32)>, added: Vec<(i32, i32, i32)>, gone: Vec<(i32, i32, i32)>) -> Vec<(i32, i32, i32)> {
+    let next = [edge for edge in live if !gone.contains(edge)]
+    for edge in added {
+        if !gone.contains(edge) {
+            next.push(edge)
+        }
+    }
+    next
+}
+
+priv fn walked_edges(graph: GraphFixture, row: u64) -> Vec<(i32, i32, i32)> {
+    let last = graph.node_kind.len() - 1
+    let block = row / 40 * 40
+    let found: Vec<(i32, i32, i32)> = []
+    for at in (if block > 1000 { block - 1000 } else { 0 })..row {
+        found = step(found, normal_edges(graph, at, true), normal_edges(graph, at + 1, false))
+    }
+    let below: Vec<(i32, i32, i32)> = []
+    let at = if block + 40 > last { last } else { std.num.min(block + 1040, last) }
+    while at > row {
+        below = step(below, normal_edges(graph, at, false), normal_edges(graph, at - 1, true))
+        at -= 1
+    }
+    for edge in below {
+        if !found.contains(edge) {
+            found.push(edge)
+        }
+    }
+    found
+}
+
+test "the edges of a row match the JetBrains walk on a seeded random graph" {
+    let rng = std.rand.seeded(6)
+    let lines: Vec<str> = []
+    for row in 0..4000 {
+        let links = if row < 3999 { "${row + 1}_U" } else { "" }
+        if row < 3990 && rng.below(20) == 0 {
+            let kind = if rng.below(4) == 0 { "D" } else { "U" }
+            links.push(" ${rng.range_u64(row + 2, 3999)}_$kind")
+        }
+        if rng.below(20) == 0 {
+            links.push(" ${rng.below(4000)}_N")
+        }
+        lines.push("${row}_U|-$links")
+    }
+    let graph = parse_graph(std.text.join(lines, "\n"))?
+    let dropped: u64 = 0
+    for block in 0..100 {
+        for offset in [0u64, 1, 20, 39] {
+            let row = block * 40 + offset
+            let out = row_edges(graph, row)
+            let found = [(out[i * 3], out[i * 3 + 1], out[i * 3 + 2]) for i in 0..out.len() / 3]
+            let expected = walked_edges(graph, row)
+            found.sort()
+            expected.sort()
+            assert found == expected
+            for up in 0..row {
+                for edge in normal_edges(graph, up, true) {
+                    if edge.1 > row.to_i32() && !found.contains(edge) {
+                        dropped += 1
+                    }
+                }
+            }
+        }
+    }
+    assert dropped > 0
+}

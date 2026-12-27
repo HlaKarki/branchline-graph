@@ -1,0 +1,235 @@
+namespace core
+
+@derive(Copy)
+priv struct RowEdges {
+    out: [i32; 12]
+    need: [u64; 2]
+}
+
+priv fn new_row_edges() -> RowEdges {
+    RowEdges { out: [99; 12], need: [99, 99] }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn edges_in_row_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    row: u64,
+    mut out: [i32],
+    mut need: [u64]
+) -> i64 {
+    edges_in_row(n, edge_start, edge_node, edge_kind, row, mut out, mut need)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn compare_elements_checked(a: RowElement, b: RowElement, layout_of_row: [u32]) -> Ordering {
+    compare_elements(a, b, layout_of_row)
+}
+
+// Row 0 has the parents 2, 4 and 3, row 1 has the parent 4 by a dotted edge, and rows 3 and 4 have no parent.
+// The special entries of rows 0, 1 and 3 have targets that are also row numbers.
+const START: [u32; 6] = [0, 4, 6, 7, 9, 11]
+const NODE: [i32; 11] = [2, 4, 3, 3, 4, 4, 0, 0, 1, 0, 1]
+const KIND: [u8; 11] = [0, 0, 0, 2, 1, 4, 0, 0, 3, 0, 1]
+
+priv fn small(row: u64, mut found: RowEdges) -> i64 {
+    edges_in_row_checked(5, START, NODE, KIND, row, mut found.out, mut found.need)
+}
+
+priv struct LongGraph {
+    start: [u32; 3001]
+    node: [i32; 6002]
+    kind: [u8; 6002]
+}
+
+// A chain of 3000 rows where row 39 also has the parent 2961 and row 40 also has the parent 2960.
+priv fn new_long_graph() -> LongGraph {
+    let graph = LongGraph { start: [0; 3001], node: [0; 6002], kind: [0; 6002] }
+    let at: u64 = 0
+    for row in 0..3000 {
+        if row > 0 {
+            graph.node[at] = row.to_i32() - 1
+            at += 1
+        }
+        if row < 2999 {
+            graph.node[at] = row.to_i32() + 1
+            at += 1
+        }
+        if row == 39 || row == 40 || row == 2960 || row == 2961 {
+            graph.node[at] = 3000 - row.to_i32()
+            at += 1
+        }
+        graph.start[row + 1] = at.to_u32()
+    }
+    graph
+}
+
+priv fn long(graph: LongGraph, row: u64, mut found: RowEdges) -> i64 {
+    edges_in_row_checked(3000, graph.start, graph.node, graph.kind, row, mut found.out, mut found.need)
+}
+
+test "edges_in_row lists an edge between its ends and not at them" {
+    let found = new_row_edges()
+    assert small(0, mut found) == 0
+    assert found.need == [0, 0]
+    assert small(1, mut found) == 3
+    assert found.out == [0, 2, 0, 0, 4, 0, 0, 3, 0, 99, 99, 99]
+    assert found.need == [9, 0]
+    assert small(2, mut found) == 3
+    assert found.out == [0, 4, 0, 0, 3, 0, 1, 4, 1, 99, 99, 99]
+    assert small(3, mut found) == 2
+    assert found.out[..6] == [0, 4, 0, 1, 4, 1]
+    assert small(4, mut found) == 0
+}
+
+test "edges_in_row says how much room it needs" {
+    let found = new_row_edges()
+    assert edges_in_row_checked(5, START, NODE, KIND, 2, mut found.out[..8], mut found.need) == TOO_SMALL
+    assert found.need == [9, 0]
+    assert found.out[8..] == [99, 99, 99, 99]
+    assert edges_in_row_checked(5, START, NODE, KIND, 2, mut found.out[..0], mut found.need) == TOO_SMALL
+    assert found.need == [9, 0]
+    assert edges_in_row_checked(5, START, NODE, KIND, 2, mut found.out[..9], mut found.need) == 3
+    assert edges_in_row_checked(5, START, NODE, KIND, 0, mut found.out[..0], mut found.need) == 0
+    assert edges_in_row_checked(5, START, NODE, KIND, 0, mut found.out, mut found.need[..1]) == TOO_SMALL
+}
+
+test "edges_in_row refuses a row past the end" {
+    let found = new_row_edges()
+    assert small(5, mut found) == OUT_OF_RANGE
+    assert small(std.u64.MAX, mut found) == OUT_OF_RANGE
+    assert edges_in_row_checked(0, [0], [], [], 0, mut found.out, mut found.need) == OUT_OF_RANGE
+    assert edges_in_row_checked(1, [0, 0], [], [], 0, mut found.out, mut found.need) == 0
+}
+
+test "edges_in_row asks for no output room when an edge array is short" {
+    let found = new_row_edges()
+    assert edges_in_row_checked(5, START[..5], NODE, KIND, 2, mut found.out, mut found.need) == TOO_SMALL
+    assert found.need == [0, 0]
+    assert edges_in_row_checked(5, START, NODE[..10], KIND, 2, mut found.out, mut found.need) == TOO_SMALL
+    assert found.need == [0, 0]
+    assert edges_in_row_checked(5, START, NODE, KIND[..10], 2, mut found.out, mut found.need) == TOO_SMALL
+    assert found.need == [0, 0]
+}
+
+test "edges_in_row refuses a broken edge list" {
+    let found = new_row_edges()
+    assert edges_in_row_checked(2, [2, 0, 2], [1, 0], [0, 0], 1, mut found.out, mut found.need) == OUT_OF_RANGE
+    assert edges_in_row_checked(2, [0, 1, 2], [2, 0], [0, 0], 1, mut found.out, mut found.need) == OUT_OF_RANGE
+    assert edges_in_row_checked(2, [0, 1, 2], [-1, 0], [0, 0], 1, mut found.out, mut found.need) == OUT_OF_RANGE
+    assert edges_in_row_checked(2, [0, 1, 2], [1, 1], [0, 0], 0, mut found.out, mut found.need) == OUT_OF_RANGE
+    assert edges_in_row_checked(2, [0, 1, 2], [1, 0], [5, 0], 1, mut found.out, mut found.need) == OUT_OF_RANGE
+    assert edges_in_row_checked(2, [0, 1, 2], [-7, 9], [2, 3], 1, mut found.out, mut found.need) == 0
+}
+
+test "edges_in_row drops a long edge far from both of its ends" {
+    let graph = new_long_graph()
+    let found = new_row_edges()
+    assert long(graph, 1039, mut found) == 2
+    assert found.out[..6] == [39, 2961, 0, 40, 2960, 0]
+    assert long(graph, 1040, mut found) == 1
+    assert found.out[..3] == [40, 2960, 0]
+    assert long(graph, 1079, mut found) == 1
+    assert long(graph, 1080, mut found) == 0
+    assert long(graph, 1919, mut found) == 0
+    assert long(graph, 1920, mut found) == 1
+    assert found.out[..3] == [40, 2960, 0]
+    assert long(graph, 1959, mut found) == 1
+    assert long(graph, 1960, mut found) == 2
+    assert found.out[..6] == [40, 2960, 0, 39, 2961, 0]
+    assert long(graph, 2960, mut found) == 1
+    assert found.out[..3] == [39, 2961, 0]
+    assert long(graph, 2961, mut found) == 0
+    assert long(graph, 2999, mut found) == 0
+}
+
+priv fn order(a: RowElement, b: RowElement, layout_of_row: [u32]) -> i64 {
+    let forth = rank(compare_elements_checked(a, b, layout_of_row))
+    assert rank(compare_elements_checked(b, a, layout_of_row)) == -forth
+    forth
+}
+
+priv fn rank(o: Ordering) -> i64 {
+    match o {
+        .Less => -1
+        .Equal => 0
+        .Greater => 1
+    }
+}
+
+priv fn node(row: u32) -> RowElement {
+    .Node { row }
+}
+
+priv fn edge(up: u32, down: u32) -> RowElement {
+    .Edge { up, down, kind: 0 }
+}
+
+priv fn stub(row: u32) -> RowElement {
+    .Stub { row }
+}
+
+test "compare_elements puts an edge beside a dot by its larger lane number" {
+    assert order(edge(0, 2), node(1), [1, 2, 3]) == 1
+    assert order(edge(0, 2), node(1), [3, 2, 1]) == 1
+    assert order(edge(0, 2), node(1), [1, 3, 2]) == -1
+    assert order(edge(0, 2), node(1), [1, 2, 2]) == -1
+    assert order(edge(0, 2), node(1), [2, 2, 1]) == -1
+}
+
+test "compare_elements orders two edges with different upper rows" {
+    assert order(edge(0, 3), edge(1, 4), [1, 2, 9, 3, 1]) == 1
+    assert order(edge(0, 3), edge(1, 4), [1, 3, 9, 2, 1]) == -1
+    assert order(edge(0, 3), edge(1, 4), [1, 2, 9, 2, 5]) == -1
+}
+
+test "compare_elements orders two edges with the same upper row" {
+    assert order(edge(0, 3), edge(0, 4), [1, 9, 9, 2, 3]) == -1
+    assert order(edge(0, 3), edge(0, 4), [1, 9, 9, 3, 2]) == 1
+    assert order(edge(0, 3), edge(0, 4), [1, 9, 9, 2, 2]) == 1
+}
+
+test "compare_elements orders two edges with the same ends by kind" {
+    let usual: RowElement = .Edge { up: 0, down: 2, kind: 0 }
+    let dotted: RowElement = .Edge { up: 0, down: 2, kind: 1 }
+    assert order(usual, dotted, [1, 1, 1]) == -1
+    assert order(usual, dotted, [2, 1, 1]) == -1
+    assert order(usual, usual, [1, 1, 1]) == 0
+}
+
+test "compare_elements orders a stub by the lane number of its row" {
+    assert order(stub(0), node(1), [1, 2]) == -1
+    assert order(stub(2), node(1), [1, 2, 1]) == -1
+    assert order(stub(2), node(1), [1, 1, 2]) == 1
+    assert order(stub(0), node(1), [1, 1]) == 0
+    assert order(stub(0), stub(2), [1, 9, 2]) == -1
+    assert order(stub(0), stub(2), [2, 9, 2]) == 0
+    assert order(stub(0), stub(0), [2]) == 0
+}
+
+test "compare_elements orders an edge and a stub" {
+    assert order(edge(0, 3), stub(1), [1, 2, 9, 3]) == 1
+    assert order(edge(0, 3), stub(1), [1, 3, 9, 2]) == -1
+    assert order(edge(0, 3), stub(1), [1, 2, 9, 2]) == -1
+    assert order(edge(1, 3), stub(1), [9, 2, 9, 1]) == 0
+    assert order(edge(1, 3), stub(1), [9, 1, 9, 2]) == 1
+}
+
+test "compare_elements never orders two dots" {
+    assert order(node(0), node(1), [1, 2]) == 0
+}
+
+test "compare_elements can order three elements in a cycle, as JetBrains does" {
+    let lanes: [u32; 6] = [1, 1, 3, 9, 4, 2]
+    assert order(node(2), edge(1, 4), lanes) == -1
+    assert order(edge(1, 4), edge(0, 5), lanes) == -1
+    assert order(edge(0, 5), node(2), lanes) == -1
+}
+
+test "compare_elements reads lane number 0 for a row past the end of the lane array" {
+    assert order(edge(0, 3), edge(1, 4), []) == -1
+    assert order(edge(0, 3), edge(0, 4), []) == 1
+    assert order(node(0), stub(std.u32.MAX), [1]) == 1
+}

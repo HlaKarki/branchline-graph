@@ -1,0 +1,148 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/print/{EdgesInRowGenerator,GraphElementComparatorByLayoutIndex}.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace core
+
+priv const BLOCK_ROWS: u64 = 40
+priv const WALK_ROWS: u64 = 1000
+
+/// Something a row draws. A `Stub` is an edge with one end in the graph, and `row` is that end.
+@derive(Copy)
+pub enum RowElement {
+    Node { row: u32 }
+    Edge { up: u32, down: u32, kind: u8 }
+    Stub { row: u32 }
+}
+
+/// Writes the upper row, lower row and kind of each edge that passes `row`, and returns the number of edges.
+/// Like JetBrains, it leaves out an edge that starts and ends more than 1000 rows from the 40 row block around `row`.
+/// Edges that start inside that reach come first, by upper row and then in edge list order. The rest follow by lower row.
+/// `need[0]` gets the length of `out` that fits. It is 0 when -3 means a short edge array.
+pub fn edges_in_row(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    row: u64,
+    mut out: [i32],
+    mut need: [u64]
+) -> i64 {
+    if need.len() < 2 {
+        return TOO_SMALL
+    }
+    need[0] = 0
+    need[1] = 0
+    if row >= n {
+        return OUT_OF_RANGE
+    }
+    if edge_start.len() <= n {
+        return TOO_SMALL
+    }
+
+    let block = row - row % BLOCK_ROWS
+    let first = if block > WALK_ROWS { block - WALK_ROWS } else { 0 }
+    let last = std.num.min(block + BLOCK_ROWS + WALK_ROWS, n - 1)
+    let count: u64 = 0
+    for up in first..row {
+        let code = check_run(n, up, edge_start, edge_node, edge_kind)
+        if code < 0 {
+            return code
+        }
+        for i in edge_start[up].to_u64()..edge_start[up + 1].to_u64() {
+            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() > row {
+                put_edge(up.to_i32(), edge_node[i], edge_kind[i], count, mut out)
+                count += 1
+            }
+        }
+    }
+    for down in row + 1..last + 1 {
+        let code = check_run(n, down, edge_start, edge_node, edge_kind)
+        if code < 0 {
+            return code
+        }
+        for i in edge_start[down].to_u64()..edge_start[down + 1].to_u64() {
+            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() < first {
+                put_edge(edge_node[i], down.to_i32(), edge_kind[i], count, mut out)
+                count += 1
+            }
+        }
+    }
+    need[0] = count * 3
+    if out.len() < need[0] {
+        return TOO_SMALL
+    }
+    count.to_i64()
+}
+
+/// Orders the elements of one row from left to right. A row past the end of `layout_of_row` has lane number 0.
+/// Two different elements can be equal, and three can form a cycle, so sort with a stable sort that accepts both.
+pub fn compare_elements(a: RowElement, b: RowElement, layout_of_row: [u32]) -> Ordering {
+    match a {
+        .Edge { up, down, kind } => match b {
+            .Edge { up: other_up, down: other_down, kind: other_kind } => {
+                if up == other_up && down == other_down {
+                    // JetBrains gives the same answer for both orders of these two, so let the kind decide.
+                    kind.cmp(other_kind)
+                } else {
+                    compare_edges(up, down, other_up, other_down, layout_of_row)
+                }
+            }
+            .Node { row } | .Stub { row } => compare_edge_to_row(up, down, row, layout_of_row)
+        }
+        .Node { row } => match b {
+            .Edge { up, down, .. } => compare_edge_to_row(up, down, row, layout_of_row).reverse()
+            .Node { .. } => .Equal
+            .Stub { row: other } => lane_of(row, layout_of_row).cmp(lane_of(other, layout_of_row))
+        }
+        .Stub { row } => match b {
+            .Edge { up, down, .. } => compare_edge_to_row(up, down, row, layout_of_row).reverse()
+            .Node { row: other } | .Stub { row: other } => lane_of(row, layout_of_row).cmp(lane_of(other, layout_of_row))
+        }
+    }
+}
+
+priv fn compare_edges(up: u32, down: u32, other_up: u32, other_down: u32, layout_of_row: [u32]) -> Ordering {
+    if up < other_up {
+        compare_edge_to_row(up, down, other_up, layout_of_row)
+    } else if up > other_up {
+        compare_edge_to_row(other_up, other_down, up, layout_of_row).reverse()
+    } else if down < other_down {
+        compare_edge_to_row(other_up, other_down, down, layout_of_row).reverse()
+    } else {
+        compare_edge_to_row(up, down, other_down, layout_of_row)
+    }
+}
+
+priv fn compare_edge_to_row(up: u32, down: u32, row: u32, layout_of_row: [u32]) -> Ordering {
+    let lane = std.num.max(lane_of(up, layout_of_row), lane_of(down, layout_of_row))
+    lane.cmp(lane_of(row, layout_of_row)).then(up.cmp(row))
+}
+
+priv fn lane_of(row: u32, layout_of_row: [u32]) -> u32 {
+    if row.to_u64() < layout_of_row.len() { layout_of_row[row.to_u64()] } else { 0 }
+}
+
+priv fn check_run(n: u64, row: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8]) -> i64 {
+    let start = edge_start[row].to_u64()
+    let end = edge_start[row + 1].to_u64()
+    if start > end {
+        return OUT_OF_RANGE
+    }
+    if edge_node.len() < end || edge_kind.len() < end {
+        return TOO_SMALL
+    }
+    for i in start..end {
+        if !is_valid_entry(n, row, edge_node[i], edge_kind[i]) {
+            return OUT_OF_RANGE
+        }
+    }
+    0
+}
+
+priv fn put_edge(up: i32, down: i32, kind: u8, count: u64, mut out: [i32]) {
+    let at = count * 3
+    if out.len() < at + 3 {
+        return
+    }
+    out[at] = up
+    out[at + 1] = down
+    out[at + 2] = kind.to_i32()
+}

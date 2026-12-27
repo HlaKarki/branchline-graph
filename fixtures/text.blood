@@ -1,4 +1,4 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{StrUtils.kt,parser/{CommitParser,LinearGraphParser,EdgeNodeCharConverter}.java} at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{StrUtils.kt,GraphStrUtils.java,parser/{CommitParser,LinearGraphParser,EdgeNodeCharConverter}.java} at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace fixtures
 
 pub struct BadLine {
@@ -151,6 +151,29 @@ pub fn graph_to_text(
         lines.push("${row}_U|-${std.text.join(edges, " ")}")
     }
     std.text.join(lines, "\n")
+}
+
+/// `edges` holds 3 integers per edge: upper row, lower row, and kind 0 or 1.
+pub fn edges_to_text(edges: [i32]) -> str {
+    if edges.is_empty() {
+        return "none"
+    }
+    let elements: Vec<core.RowElement> = []
+    for i in 0..edges.len() / 3 {
+        elements.push(.Edge {
+            up: edges[i * 3].to_u32()
+            down: edges[i * 3 + 1].to_u32()
+            kind: edges[i * 3 + 2].to_u8()
+        })
+    }
+    elements.sort_by({ a, b => core.compare_elements(a, b, []) })
+    let texts: Vec<str> = []
+    for element in elements {
+        if element is .Edge { up, down, kind } {
+            texts.push("${up}_${down}_${if kind == 0 { "U" } else { "D" }}")
+        }
+    }
+    std.text.join(texts, " ")
 }
 
 priv fn parse_records(text: str) -> Vec<Record> fails { BadLine } {
