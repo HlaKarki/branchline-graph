@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.host }}
+    runs-on: ${{ matrix.runner }}
+    # A loop inside WebAssembly cannot be stopped by the time limit of a test.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: macos-arm64
+            runner: macos-26
+            blood-sha256: 092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7
+          - host: linux-x86_64
+            runner: ubuntu-24.04
+            blood-sha256: e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - name: Install Blood 0.0.24
+        env:
+          ARCHIVE: blood-0.0.24-${{ matrix.host }}.tar.gz
+          SHA256: ${{ matrix.blood-sha256 }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$ARCHIVE" "https://github.com/anomalyco/blood/releases/download/v0.0.24/$ARCHIVE"
+          echo "$SHA256  $RUNNER_TEMP/$ARCHIVE" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/blood"
+          tar -xzf "$RUNNER_TEMP/$ARCHIVE" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+
+      # Apple's Clang has no WebAssembly target.
+      - name: Install Clang and wasm-ld on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm lld
+          echo "BLOOD_CC=$(brew --prefix llvm)/bin/clang" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+
+      - name: Install Clang and wasm-ld on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18
+          echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=/usr/bin/wasm-ld-18" >> "$GITHUB_ENV"
+
+      - run: scripts/check.sh
