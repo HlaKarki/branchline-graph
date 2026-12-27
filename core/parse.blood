@@ -1,0 +1,325 @@
+namespace core
+
+priv const ST_LEN: u64 = 8
+priv const ST_COMMITS: u64 = 0
+priv const ST_HASHES: u64 = 1
+priv const ST_LINKS: u64 = 2
+priv const ST_LINES: u64 = 3
+priv const ST_HASH_BYTES: u64 = 4
+
+/// The last line counts as complete with or without a line end, so cut a chunk only after a line end.
+pub fn parse_chunk(
+    bytes: [u8],
+    mut st: [u64],
+    mut keys: [u8],
+    mut table: [u32],
+    mut node_of_hash: [i32],
+    mut hash_of_row: [u32],
+    mut time: [i64],
+    mut parent_start: [u32],
+    mut parents: [i32]
+) -> i64 {
+    if st.len() < ST_LEN || !is_power_of_two(table.len()) || parent_start.len() == 0 {
+        return TOO_SMALL
+    }
+    let first_row = st[ST_COMMITS]
+    if first_row == 0 {
+        parent_start[0] = 0
+    }
+    // Memory from the host is not zeroed, so clear the table before the first hash goes in.
+    if st[ST_HASHES] == 0 {
+        fill(mut table, 0)
+    }
+    let at: u64 = 0
+    while at < bytes.len() {
+        let line_end = at
+        while line_end < bytes.len() && bytes[line_end] != '\n' {
+            line_end += 1
+        }
+        let end = line_end
+        while end > at && (bytes[end - 1] == ' ' || bytes[end - 1] == '\r') {
+            end -= 1
+        }
+        st[ST_LINES] += 1
+        if end > at {
+            let code = parse_record(
+                bytes[at..end],
+                mut st,
+                mut keys,
+                mut table,
+                mut node_of_hash,
+                mut hash_of_row,
+                mut time,
+                mut parent_start,
+                mut parents
+            )
+            if code < 0 {
+                return code
+            }
+        }
+        at = line_end + 1
+    }
+    (st[ST_COMMITS] - first_row).to_i64()
+}
+
+pub fn rehash(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
+    if st.len() < ST_LEN || !is_power_of_two(table.len()) {
+        return TOO_SMALL
+    }
+    let count = st[ST_HASHES]
+    let width = st[ST_HASH_BYTES]
+    if count > table.len() / 2 || count * width > keys.len() {
+        return TOO_SMALL
+    }
+    fill(mut table, 0)
+    let mask = table.len() - 1
+    for id in 0..count {
+        let slot = first_slot(keys[id * width..(id + 1) * width], mask)
+        while table[slot] != 0 {
+            slot = (slot + 1) & mask
+        }
+        table[slot] = (id + 1).to_u32()
+    }
+    0
+}
+
+pub fn find_hash(hex: [u8], st: [u64], keys: [u8], table: [u32]) -> i64 {
+    if st.len() < ST_LEN || !is_power_of_two(table.len()) {
+        return TOO_SMALL
+    }
+    let raw: [u8; 32] = [0; 32]
+    let width = decode_hash(hex, mut raw)
+    if width == 0 || width != st[ST_HASH_BYTES] {
+        return -1
+    }
+    let slot = find_slot(raw[..width], keys, table)
+    if slot == table.len() {
+        return -1
+    }
+    table[slot].to_i64() - 1
+}
+
+pub fn write_hash(hash_id: u64, st: [u64], keys: [u8], mut out: [u8]) -> i64 {
+    if st.len() < ST_LEN {
+        return TOO_SMALL
+    }
+    if hash_id >= st[ST_HASHES] {
+        return OUT_OF_RANGE
+    }
+    let width = st[ST_HASH_BYTES]
+    let start = hash_id * width
+    if keys.len() < start + width || out.len() < 2 * width {
+        return TOO_SMALL
+    }
+    for i in 0..width {
+        let value = keys[start + i]
+        out[2 * i] = hex_digit(value / 16)
+        out[2 * i + 1] = hex_digit(value % 16)
+    }
+    (2 * width).to_i64()
+}
+
+priv fn parse_record(
+    line: [u8],
+    mut st: [u64],
+    mut keys: [u8],
+    mut table: [u32],
+    mut node_of_hash: [i32],
+    mut hash_of_row: [u32],
+    mut time: [i64],
+    mut parent_start: [u32],
+    mut parents: [i32]
+) -> i64 {
+    let raw: [u8; 32] = [0; 32]
+    let hash_end = field_end(line, 0)
+    let width = decode_hash(line[..hash_end], mut raw)
+    if width == 0 || (st[ST_HASH_BYTES] != 0 && width != st[ST_HASH_BYTES]) {
+        return BAD_INPUT
+    }
+    st[ST_HASH_BYTES] = width
+
+    let time_start = skip_spaces(line, hash_end)
+    let time_end = field_end(line, time_start)
+    let .Some(seconds) = parse_time(line[time_start..time_end]) else {
+        return BAD_INPUT
+    }
+
+    let row = st[ST_COMMITS]
+    if row >= hash_of_row.len() || row >= time.len() || row + 1 >= parent_start.len() {
+        return TOO_SMALL
+    }
+    let own_id = intern(raw[..width], mut st, mut keys, mut table, mut node_of_hash)
+    if own_id < 0 {
+        return own_id
+    }
+    if node_of_hash[own_id.to_u64()] >= 0 {
+        return BAD_INPUT
+    }
+    node_of_hash[own_id.to_u64()] = row.to_i32()
+    hash_of_row[row] = own_id.to_u32()
+    time[row] = seconds
+
+    let at = skip_spaces(line, time_end)
+    while at < line.len() {
+        let end = field_end(line, at)
+        if decode_hash(line[at..end], mut raw) != width {
+            return BAD_INPUT
+        }
+        let parent = intern(raw[..width], mut st, mut keys, mut table, mut node_of_hash)
+        if parent < 0 {
+            return parent
+        }
+        if node_of_hash[parent.to_u64()] >= 0 {
+            return BAD_INPUT
+        }
+        if st[ST_LINKS] >= parents.len() {
+            return TOO_SMALL
+        }
+        parents[st[ST_LINKS]] = parent.to_i32()
+        st[ST_LINKS] += 1
+        at = skip_spaces(line, end)
+    }
+    parent_start[row + 1] = st[ST_LINKS].to_u32()
+    st[ST_COMMITS] = row + 1
+    0
+}
+
+priv fn intern(
+    raw: [u8],
+    mut st: [u64],
+    mut keys: [u8],
+    mut table: [u32],
+    mut node_of_hash: [i32]
+) -> i64 {
+    let slot = find_slot(raw, keys, table)
+    if slot == table.len() {
+        return TOO_SMALL
+    }
+    if table[slot] != 0 {
+        let known = table[slot].to_u64() - 1
+        return if known < node_of_hash.len() { known.to_i64() } else { TOO_SMALL }
+    }
+    let id = st[ST_HASHES]
+    if id >= table.len() / 2 || id >= node_of_hash.len() || id >= keys.len() / raw.len() {
+        return TOO_SMALL
+    }
+    let start = id * raw.len()
+    for i in 0..raw.len() {
+        keys[start + i] = raw[i]
+    }
+    table[slot] = (id + 1).to_u32()
+    node_of_hash[id] = -1
+    st[ST_HASHES] = id + 1
+    id.to_i64()
+}
+
+priv fn find_slot(raw: [u8], keys: [u8], table: [u32]) -> u64 {
+    let mask = table.len() - 1
+    let slot = first_slot(raw, mask)
+    for _ in 0..table.len() {
+        let entry = table[slot].to_u64()
+        if entry == 0 || holds_key(keys, entry - 1, raw) {
+            return slot
+        }
+        slot = (slot + 1) & mask
+    }
+    table.len()
+}
+
+priv fn holds_key(keys: [u8], id: u64, raw: [u8]) -> bool {
+    let start = id * raw.len()
+    if start + raw.len() > keys.len() {
+        return false
+    }
+    for i in 0..raw.len() {
+        if keys[start + i] != raw[i] {
+            return false
+        }
+    }
+    true
+}
+
+priv fn first_slot(raw: [u8], mask: u64) -> u64 {
+    let prefix: u64 = 0
+    for i in 0..4 {
+        prefix = prefix * 256 + raw[i].to_u64()
+    }
+    prefix & mask
+}
+
+priv fn decode_hash(hex: [u8], mut raw: [u8]) -> u64 {
+    if hex.len() != 40 && hex.len() != 64 {
+        return 0
+    }
+    let width = hex.len() / 2
+    for i in 0..width {
+        let high = hex_value(hex[2 * i])
+        let low = hex_value(hex[2 * i + 1])
+        if high > 15 || low > 15 {
+            return 0
+        }
+        raw[i] = high * 16 + low
+    }
+    width
+}
+
+priv fn hex_value(char: u8) -> u8 {
+    if char >= '0' && char <= '9' {
+        char - '0'
+    } else if char >= 'a' && char <= 'f' {
+        char - 'a' + 10
+    } else {
+        255
+    }
+}
+
+priv fn hex_digit(value: u8) -> u8 {
+    if value < 10 { '0' + value } else { 'a' + (value - 10) }
+}
+
+priv fn parse_time(text: [u8]) -> Option<i64> {
+    let negative = text.len() > 0 && text[0] == '-'
+    let first: u64 = if negative { 1 } else { 0 }
+    if first == text.len() {
+        return .None
+    }
+    // The smallest i64 has no positive twin, so the digits add up below zero.
+    let total: i64 = 0
+    for i in first..text.len() {
+        if text[i] < '0' || text[i] > '9' {
+            return .None
+        }
+        let digit = (text[i] - '0').to_i64()
+        if total < (std.i64.MIN + digit) / 10 {
+            return .None
+        }
+        total = total * 10 - digit
+    }
+    if negative {
+        return .Some(total)
+    }
+    if total == std.i64.MIN {
+        return .None
+    }
+    .Some(-total)
+}
+
+priv fn field_end(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && line[at] != ' ' {
+        at += 1
+    }
+    at
+}
+
+priv fn skip_spaces(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && line[at] == ' ' {
+        at += 1
+    }
+    at
+}
+
+priv fn is_power_of_two(n: u64) -> bool {
+    n != 0 && n & (n - 1) == 0
+}

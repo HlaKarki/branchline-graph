@@ -1,0 +1,432 @@
+namespace core
+
+const A: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const B: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const C: str = "cccccccccccccccccccccccccccccccccccccccc"
+const D: str = "0123456789abcdef0123456789abcdef01234567"
+const A64: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const B64: str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+priv struct Log {
+    st: [u64; 8]
+    keys: [u8; 256]
+    table: [u32; 16]
+    node_of_hash: [i32; 8]
+    hash_of_row: [u32; 8]
+    time: [i64; 8]
+    parent_start: [u32; 9]
+    parents: [i32; 8]
+}
+
+// Everything but `st` starts as junk, because memory from the host is not zeroed.
+priv fn new_log() -> Log {
+    Log {
+        st: [0; 8]
+        keys: [255; 256]
+        table: [3; 16]
+        node_of_hash: [77; 8]
+        hash_of_row: [99; 8]
+        time: [99; 8]
+        parent_start: [99; 9]
+        parents: [99; 8]
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn parse_checked(bytes: [u8], mut log: Log) -> i64 {
+    parse_chunk(
+        bytes,
+        mut log.st,
+        mut log.keys,
+        mut log.table,
+        mut log.node_of_hash,
+        mut log.hash_of_row,
+        mut log.time,
+        mut log.parent_start,
+        mut log.parents
+    )
+}
+
+@budget(max_heap_allocs: 0)
+priv fn rehash_checked(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
+    rehash(keys, st, mut table)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn find_hash_checked(hex: [u8], st: [u64], keys: [u8], table: [u32]) -> i64 {
+    find_hash(hex, st, keys, table)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn write_hash_checked(hash_id: u64, st: [u64], keys: [u8], mut out: [u8]) -> i64 {
+    write_hash(hash_id, st, keys, mut out)
+}
+
+priv fn find_in(log: Log, hex: [u8]) -> i64 {
+    find_hash_checked(hex, log.st, log.keys, log.table)
+}
+
+priv fn assert_same_log(left: Log, right: Log) {
+    assert left.st == right.st
+    assert left.keys == right.keys
+    assert left.table == right.table
+    assert left.node_of_hash == right.node_of_hash
+    assert left.hash_of_row == right.hash_of_row
+    assert left.time == right.time
+    assert left.parent_start == right.parent_start
+    assert left.parents == right.parents
+}
+
+priv fn assert_bad_line(text: [u8], line: u64) {
+    let log = new_log()
+    assert parse_checked(text, mut log) == BAD_INPUT
+    assert log.st[3] == line
+}
+
+priv fn assert_time(text: str, seconds: i64) {
+    let log = new_log()
+    assert parse_checked("$A $text\n", mut log) == 1
+    assert log.time[0] == seconds
+}
+
+test "parse_chunk reads two records" {
+    let log = new_log()
+    assert parse_checked("$A 1700000000 $B\n$B 1699999999 \n", mut log) == 2
+    assert log.st == [2, 2, 1, 2, 20, 0, 0, 0]
+    assert log.time[..3] == [1700000000, 1699999999, 99]
+    assert log.hash_of_row[..3] == [0, 1, 99]
+    assert log.node_of_hash[..3] == [0, 1, 77]
+    assert log.parent_start[..4] == [0, 1, 1, 99]
+    assert log.parents[..2] == [1, 99]
+    for i in 0..20 {
+        assert log.keys[i] == 170
+        assert log.keys[20 + i] == 187
+    }
+    assert log.keys[40] == 255
+}
+
+test "parse_chunk reads 64 character hashes" {
+    let log = new_log()
+    assert parse_checked("$A64 5 $B64\n$B64 4\n", mut log) == 2
+    assert log.st == [2, 2, 1, 2, 32, 0, 0, 0]
+    assert find_in(log, A64) == 0
+    assert find_in(log, B64) == 1
+    let out: [u8; 64] = [0; 64]
+    assert write_hash_checked(1, log.st, log.keys, mut out) == 64
+    let want: [u8] = B64
+    assert out[..] == want
+}
+
+test "parse_chunk numbers hashes by first sight and keeps repeated parents" {
+    let log = new_log()
+    assert parse_checked("$A 9 $D $C $D\n$C 8 $B\n$B 7\n", mut log) == 3
+    assert log.st == [3, 4, 4, 3, 20, 0, 0, 0]
+    assert log.parents[..4] == [1, 2, 1, 3]
+    assert log.parent_start[..4] == [0, 3, 4, 4]
+    assert log.hash_of_row[..3] == [0, 2, 3]
+    assert log.node_of_hash[..4] == [0, -1, 1, 2]
+}
+
+test "parse_chunk accepts an empty chunk" {
+    let log = new_log()
+    assert parse_checked("", mut log) == 0
+    assert log.st == [0; 8]
+    assert log.parent_start[0] == 0
+    assert log.table == [0; 16]
+}
+
+test "parse_chunk ignores extra spaces, carriage returns and empty lines" {
+    let log = new_log()
+    assert parse_checked("\n$A   3  $B   $C  \r\n\r\n   \n$B 2 \r\n$C 1\r", mut log) == 3
+    assert log.st == [3, 3, 2, 6, 20, 0, 0, 0]
+    assert log.time[..3] == [3, 2, 1]
+    assert log.parents[..2] == [1, 2]
+}
+
+test "parse_chunk rejects a malformed hash" {
+    assert_bad_line("${A[1..]} 1\n", 1)
+    assert_bad_line("${A}a 1\n", 1)
+    assert_bad_line("$A 1 $B\nABBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB 1\n", 2)
+    assert_bad_line("$A 2\n$B 1 CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC\n", 2)
+    assert_bad_line("$A 2 ${B[1..]}\n", 1)
+    assert_bad_line("gaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1", 1)
+    assert_bad_line(" $A 1\n", 1)
+    assert_bad_line("$A\t1\n", 1)
+    assert_bad_line("commit\n", 1)
+}
+
+test "parse_chunk rejects a hash of another length than the first" {
+    assert_bad_line("$A 2\n$A64 1\n", 2)
+    assert_bad_line("$A 2 $A64\n", 1)
+    assert_bad_line("$A64 2\n$A 1\n", 2)
+}
+
+test "parse_chunk rejects a missing or malformed time" {
+    assert_bad_line("$A 3 $B\n$B\n", 2)
+    assert_bad_line("$A \n", 1)
+    assert_bad_line("$A 12x\n", 1)
+    assert_bad_line("$A $B\n", 1)
+    assert_bad_line("$A -\n", 1)
+    assert_bad_line("$A - $B\n", 1)
+    assert_bad_line("$A -1-1\n", 1)
+    assert_bad_line("$A 1-\n", 1)
+    assert_bad_line("$A +1\n", 1)
+}
+
+test "parse_chunk reads the whole range of times" {
+    assert_time("-86400", -86400)
+    assert_time("0", 0)
+    assert_time("-0", 0)
+    assert_time("007", 7)
+    assert_time("9223372036854775807", std.i64.MAX)
+    assert_time("-9223372036854775808", std.i64.MIN)
+    assert_bad_line("$A 9223372036854775808\n", 1)
+    assert_bad_line("$A -9223372036854775809\n", 1)
+    assert_bad_line("$A 123456789012345678901234567890\n", 1)
+    assert_bad_line("$A -123456789012345678901234567890\n", 1)
+}
+
+test "parse_chunk rejects records out of topological order" {
+    assert_bad_line("$A 3\n$B 2\n$A 1\n", 3)
+    assert_bad_line("$A 3 $A\n", 1)
+    assert_bad_line("$A 3 $B $A\n", 1)
+    assert_bad_line("$A 3\n\n$B 2 $A\n", 3)
+}
+
+test "parse_chunk rejects bytes outside the format" {
+    let log = new_log()
+    let nul = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1\0\n"
+    assert parse_checked(nul, mut log) == BAD_INPUT
+    assert log.st[3] == 1
+    let high = b"\xff\xfe\x80aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1\n"
+    log = new_log()
+    assert parse_checked(high, mut log) == BAD_INPUT
+    assert log.st[3] == 1
+}
+
+test "parse_chunk counts lines across chunks" {
+    let log = new_log()
+    assert parse_checked("$A 4 $B\n\n", mut log) == 1
+    assert parse_checked("$B 3\n", mut log) == 1
+    assert log.st[3] == 3
+    assert parse_checked("$C 2\n$D x\n", mut log) == BAD_INPUT
+    assert log.st[3] == 5
+}
+
+test "parse_chunk gives the same log wherever the text is cut" {
+    let text = "$A 1700000000 $B $C\r\n$B 1699999999 $D\n\n$C -12 $D \n$D 5"
+    let bytes: [u8] = text
+    let whole = new_log()
+    assert parse_checked(bytes, mut whole) == 4
+    for cut in 0..=bytes.len() {
+        let log = new_log()
+        let kept = cut
+        while kept > 0 && bytes[kept - 1] != '\n' {
+            kept -= 1
+        }
+        let first = parse_checked(bytes[..kept], mut log)
+        let second = parse_checked(bytes[kept..], mut log)
+        assert first >= 0
+        assert first + second == 4
+        assert_same_log(log, whole)
+    }
+}
+
+test "parse_chunk survives any single changed byte" {
+    let text = "$A 17 $B $C\r\n$B 16 $C\n$C -1 \n"
+    let len = text.len()
+    let swaps: [u8; 11] = [0, ' ', '\n', '\r', '-', '0', 'a', 'b', 'g', 'A', 255]
+    for at in 0..len {
+        for swap in swaps {
+            let bytes: [u8; 320] = [0; 320]
+            for i in 0..len {
+                bytes[i] = text.byte(i)
+            }
+            bytes[at] = swap
+            let log = new_log()
+            let code = parse_checked(bytes[..len], mut log)
+            assert code == BAD_INPUT || (code >= 1 && code <= 3)
+            assert log.st[3] >= 1 && log.st[3] <= 4
+        }
+    }
+}
+
+priv fn parse_cut(
+    bytes: [u8],
+    st: u64,
+    keys: u64,
+    table: u64,
+    node_of_hash: u64,
+    rows: u64,
+    times: u64,
+    starts: u64,
+    parents: u64
+) -> i64 {
+    let log = new_log()
+    parse_chunk(
+        bytes,
+        mut log.st[..st],
+        mut log.keys[..keys],
+        mut log.table[..table],
+        mut log.node_of_hash[..node_of_hash],
+        mut log.hash_of_row[..rows],
+        mut log.time[..times],
+        mut log.parent_start[..starts],
+        mut log.parents[..parents]
+    )
+}
+
+test "parse_chunk reports every array that is too small" {
+    let text = "$A 3 $B $C\n$B 2 $C\n"
+    assert parse_cut(text, 8, 60, 8, 3, 2, 2, 3, 3) == 2
+    for st in 0..8 {
+        assert parse_cut(text, st, 60, 8, 3, 2, 2, 3, 3) == TOO_SMALL
+    }
+    for keys in 0..60 {
+        assert parse_cut(text, 8, keys, 8, 3, 2, 2, 3, 3) == TOO_SMALL
+    }
+    for table in 0..8 {
+        assert parse_cut(text, 8, 60, table, 3, 2, 2, 3, 3) == TOO_SMALL
+    }
+    for hashes in 0..3 {
+        assert parse_cut(text, 8, 60, 8, hashes, 2, 2, 3, 3) == TOO_SMALL
+        assert parse_cut(text, 8, 60, 8, 3, 2, 2, hashes, 3) == TOO_SMALL
+        assert parse_cut(text, 8, 60, 8, 3, 2, 2, 3, hashes) == TOO_SMALL
+    }
+    for rows in 0..2 {
+        assert parse_cut(text, 8, 60, 8, 3, rows, 2, 3, 3) == TOO_SMALL
+        assert parse_cut(text, 8, 60, 8, 3, 2, rows, 3, 3) == TOO_SMALL
+    }
+}
+
+test "parse_chunk rejects a table that is not a power of two" {
+    assert parse_cut("$A 3\n", 8, 60, 6, 3, 2, 2, 3, 3) == TOO_SMALL
+}
+
+test "parse_chunk and find_hash tell hashes in one table slot apart" {
+    let one = "ffffffff00000000000000000000000000000001"
+    let two = "ffffffff00000000000000000000000000000002"
+    let three = "ffffffff00000000000000000000000000000003"
+    let log = new_log()
+    assert parse_checked("$one 3 $two\n$two 2\n", mut log) == 2
+    assert log.st[1] == 2
+    assert find_in(log, one) == 0
+    assert find_in(log, two) == 1
+    assert find_in(log, three) == -1
+}
+
+priv fn write_numbered_hash(n: u64, mut out: [u8]) {
+    let rest = n
+    for i in 0..40 {
+        out[i] = '0' + (rest % 10).to_u8()
+        rest = rest / 10
+    }
+}
+
+test "parse_chunk reads thousands of parents on one line" {
+    let count: u64 = 4000
+    let text: [u8; 164100] = [' '; 164100]
+    write_numbered_hash(0, mut text[..40])
+    text[41] = '1'
+    for i in 1..=count {
+        let at = 43 + (i - 1) * 41
+        write_numbered_hash(i, mut text[at..at + 40])
+    }
+    let st: [u64; 8] = [0; 8]
+    let keys: [u8; 80020] = [255; 80020]
+    let table: [u32; 16384] = [7; 16384]
+    let node_of_hash: [i32; 4001] = [7; 4001]
+    let hash_of_row: [u32; 1] = [7]
+    let time: [i64; 1] = [7]
+    let parent_start: [u32; 2] = [7; 2]
+    let parents: [i32; 4000] = [7; 4000]
+    let added = parse_chunk(
+        text,
+        mut st,
+        mut keys,
+        mut table,
+        mut node_of_hash,
+        mut hash_of_row,
+        mut time,
+        mut parent_start,
+        mut parents
+    )
+    assert added == 1
+    assert st[1] == count + 1
+    assert parent_start == [0, 4000]
+    for i in 0..count {
+        assert parents[i] == i.to_i32() + 1
+    }
+    let hex: [u8; 40] = [0; 40]
+    write_numbered_hash(count, mut hex)
+    assert find_hash_checked(hex, st, keys, table) == count.to_i64()
+}
+
+test "find_hash then write_hash returns the same text" {
+    let log = new_log()
+    assert parse_checked("$D 2 $A\n$A 1\n", mut log) == 2
+    let out: [u8; 41] = ['.'; 41]
+    let id = find_in(log, D)
+    assert id == 0
+    assert write_hash_checked(id.to_u64(), log.st, log.keys, mut out) == 40
+    let want: [u8] = D
+    assert out[..40] == want
+    assert out[40] == '.'
+}
+
+test "find_hash does not find an unknown or malformed hash" {
+    let log = new_log()
+    assert find_in(log, A) == -1
+    assert parse_checked("$A 2\n", mut log) == 1
+    assert find_in(log, B) == -1
+    assert find_in(log, "") == -1
+    assert find_in(log, A[1..]) == -1
+    assert find_in(log, A64) == -1
+    assert find_in(log, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") == -1
+    assert find_hash_checked(A, log.st, log.keys, log.table[..0]) == TOO_SMALL
+    assert find_hash_checked(A, log.st[..7], log.keys, log.table) == TOO_SMALL
+}
+
+test "write_hash checks the hash id and the output size" {
+    let log = new_log()
+    let out: [u8; 40] = [0; 40]
+    assert write_hash_checked(0, log.st, log.keys, mut out) == OUT_OF_RANGE
+    assert parse_checked("$A 2\n", mut log) == 1
+    assert write_hash_checked(1, log.st, log.keys, mut out) == OUT_OF_RANGE
+    assert write_hash_checked(std.u64.MAX, log.st, log.keys, mut out) == OUT_OF_RANGE
+    assert write_hash_checked(0, log.st, log.keys, mut out[..39]) == TOO_SMALL
+    assert write_hash_checked(0, log.st, log.keys[..19], mut out) == TOO_SMALL
+    assert write_hash_checked(0, log.st[..7], log.keys, mut out) == TOO_SMALL
+}
+
+test "rehash fills a larger table over junk" {
+    let log = new_log()
+    assert parse_checked("$A 4 $B $C\n$B 3 $D\n", mut log) == 2
+    let table: [u32; 64] = [4; 64]
+    assert rehash_checked(log.keys, log.st, mut table) == 0
+    let used: u64 = 0
+    for entry in table {
+        if entry != 0 {
+            used += 1
+        }
+    }
+    assert used == 4
+    assert find_hash_checked(A, log.st, log.keys, table) == 0
+    assert find_hash_checked(B, log.st, log.keys, table) == 1
+    assert find_hash_checked(C, log.st, log.keys, table) == 2
+    assert find_hash_checked(D, log.st, log.keys, table) == 3
+}
+
+test "rehash checks its arrays and clears the table of an empty log" {
+    let log = new_log()
+    let table: [u32; 16] = [4; 16]
+    assert rehash_checked(log.keys, log.st, mut table) == 0
+    assert table == [0; 16]
+    assert parse_checked("$A 4 $B $C\n", mut log) == 1
+    assert rehash_checked(log.keys, log.st, mut table[..8]) == 0
+    assert rehash_checked(log.keys, log.st, mut table[..7]) == TOO_SMALL
+    assert rehash_checked(log.keys, log.st, mut table[..4]) == TOO_SMALL
+    assert rehash_checked(log.keys, log.st, mut table[..0]) == TOO_SMALL
+    assert rehash_checked(log.keys[..59], log.st, mut table) == TOO_SMALL
+    assert rehash_checked(log.keys, log.st[..7], mut table) == TOO_SMALL
+}
