@@ -328,6 +328,38 @@ test "gen_rows writes the lines of each row and then its dot" {
     assert packed.out[..27] == FORK_ROW_2
 }
 
+test "gen_rows makes room for a stub beside the edges and the dot of a row" {
+    let packed = new_packed()
+    assert gen_rows_checked(
+        5,
+        START,
+        NODE,
+        KIND,
+        [1, 5, 1, 3, 2],
+        0,
+        5,
+        mut packed.scratch,
+        mut packed.out,
+        mut packed.need
+    ) == 319
+    // The stub to 3 takes column 1 in row 1, between the edges to 2 and to 4.
+    assert packed.out[..43] == [
+        0, NONE, 5,
+        3, 0, 0, NONE, 0, 2, NONE, 0,
+        3, 0, 2, NONE, 0, 4, NONE, 0,
+        3, 0, 3, NONE, 0, 3, NONE, 0,
+        3, 0, 1, NONE, 0, NONE, 3, 2,
+        0, 0, NONE, NONE, 0, NONE, NONE, NONE
+    ]
+    assert packed.out[292..319] == [
+        4, NONE, 3,
+        1, 0, 0, NONE, 0, 4, NONE, 0,
+        17, 0, 2, NONE, 1, 4, NONE, 1,
+        0, 0, NONE, NONE, 4, NONE, NONE, NONE
+    ]
+    assert packed.out[319] == 99
+}
+
 test "gen_rows gives sizes that fit" {
     let packed = new_packed()
     for start in 0..3 {

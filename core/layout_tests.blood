@@ -83,6 +83,13 @@ test "build_layout walks the parents of a merge in record order" {
     assert lanes.head_layout == [1, 99, 99, 99, 99, 99, 99, 99]
 }
 
+test "build_layout walks on past a parent of a merge that an earlier parent already reached" {
+    // Row 0 has the parents 1, 2 and 3, and row 1 has the parent 2.
+    let lanes = new_lanes()
+    assert lay_out(4, [0, 3, 5, 7, 8], [1, 2, 3, 0, 2, 0, 1, 0], [0; 8], [0], mut lanes) == 1
+    assert lanes.index == [1, 1, 1, 2, 99, 99, 99, 99]
+}
+
 test "build_layout skips a head that already has a lane number" {
     let lanes = new_lanes()
     assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, [2, 2, 4, 0, 3, 0], mut lanes) == 2

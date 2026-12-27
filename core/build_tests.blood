@@ -205,6 +205,95 @@ test "count_edges and build_graph refuse arrays that are too small" {
     assert build_graph(mut log.st, log.parent_start[..3], log.parents[..3], mut edges.start[..3], mut edges.node[..4], mut edges.kind[..4]) == 4
 }
 
+@derive(Copy)
+priv struct WrongCounter {
+    slot: u64
+    value: u64
+    code: i64
+}
+
+// The log has 2 commits, 5 hashes and 3 parent links in arrays for 8 of each, and the places after those hold junk.
+const WRONG_COUNTERS: [WrongCounter; 13] = [
+    WrongCounter { slot: 0, value: 0, code: -4 }
+    WrongCounter { slot: 0, value: 1, code: -4 }
+    WrongCounter { slot: 0, value: 3, code: -4 }
+    WrongCounter { slot: 0, value: 8, code: -4 }
+    WrongCounter { slot: 0, value: 9, code: -3 }
+    WrongCounter { slot: 0, value: 4294967298, code: -3 }
+    WrongCounter { slot: 0, value: 18446744073709551615, code: -3 }
+    WrongCounter { slot: 2, value: 2, code: -4 }
+    WrongCounter { slot: 2, value: 4, code: -4 }
+    WrongCounter { slot: 2, value: 8, code: -4 }
+    WrongCounter { slot: 2, value: 9, code: -3 }
+    WrongCounter { slot: 2, value: 4294967299, code: -3 }
+    WrongCounter { slot: 2, value: 18446744073709551615, code: -3 }
+]
+
+const WRONG_HASHES: [WrongCounter; 6] = [
+    WrongCounter { slot: 1, value: 0, code: -4 }
+    WrongCounter { slot: 1, value: 4, code: -4 }
+    WrongCounter { slot: 1, value: 6, code: -4 }
+    WrongCounter { slot: 1, value: 8, code: -4 }
+    WrongCounter { slot: 1, value: 9, code: -3 }
+    WrongCounter { slot: 1, value: 18446744073709551615, code: -3 }
+]
+
+priv fn assert_resolve_refuses(wrong: WrongCounter, good: Log) {
+    let log = good.clone()
+    log.st[wrong.slot] = wrong.value
+    let before = log.clone()
+    let not_loaded: [u32; 8] = [99; 8]
+    assert resolve_parents_checked(mut log, mut not_loaded) == wrong.code
+    assert_same_log(log, before)
+    assert not_loaded == [99; 8]
+}
+
+test "resolve_parents, count_edges and build_graph refuse counters that do not match the arrays" {
+    let good = new_log()
+    assert parse_checked("$A 9 $C $D\n$B 8 $E\n", mut good) == 2
+    assert good.st == [2, 5, 3, 2, 20, 0, 0, 0]
+    for wrong in WRONG_COUNTERS {
+        assert_resolve_refuses(wrong, good)
+    }
+    for wrong in WRONG_HASHES {
+        assert_resolve_refuses(wrong, good)
+    }
+
+    let not_loaded: [u32; 3] = [99; 3]
+    assert resolve_parents_checked(mut good, mut not_loaded) == 3
+    for wrong in WRONG_COUNTERS {
+        let log = good.clone()
+        log.st[wrong.slot] = wrong.value
+        let before = log.clone()
+        let edges = new_edges()
+        assert count_edges_checked(log.st, log.parent_start, log.parents) == wrong.code
+        assert build_from(mut log, mut edges) == wrong.code
+        assert_same_log(log, before)
+        assert edges.start == [99; 9]
+        assert edges.node == [99; 16]
+        assert edges.kind == [99; 16]
+    }
+}
+
+test "build_graph sorts 3000 parents that are not loaded" {
+    let count: u64 = 3000
+    // 7 shares no factor with 3000, so the multiples of 7 meet every parent once and out of order.
+    let parents: [i32; 3000] = [0; 3000]
+    for i in 0..count {
+        parents[i] = -2 - (i * 7 % count).to_i32()
+    }
+    let st: [u64; 8] = [1, 3001, 3000, 1, 20, 3000, 0, 0]
+    let start: [u32; 2] = [99; 2]
+    let node: [i32; 3000] = [99; 3000]
+    let kind: [u8; 3000] = [99; 3000]
+    assert build_graph_checked(mut st, [0, 3000], parents, mut start, mut node, mut kind) == 3000
+    assert start == [0, 3000]
+    assert kind == [2; 3000]
+    for i in 0..count {
+        assert node[i] == -2 - i.to_i32()
+    }
+}
+
 const ODD_STARTS: [u32; 6] = [0, 1, 2, 3, 4, 4294967295]
 const ODD_NODES: [i32; 9] = [-2147483648, -3, -2, -1, 0, 1, 2, 3, 2147483647]
 
