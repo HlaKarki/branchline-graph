@@ -1,0 +1,121 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils.java,impl/permanent/{GraphLayoutBuilderTest.java,GraphLayoutBuilderHeadOrderTest.kt}} at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace fixtures
+
+const LINEAR: str = "0_U|-1_U\n1_U|-2_U\n2_U|-3_U\n3_U|-"
+const BRANCHING: str = "0_U|-2_U\n1_U|-3_U\n2_U|-3_U\n3_U|-4_U\n4_U|-"
+
+priv struct LaneFixture {
+    lanes: Vec<u32>
+    heads: Vec<i64>
+}
+
+priv fn graph_heads(graph: GraphFixture) -> Vec<u32> {
+    let n = graph.node_kind.len()
+    let heads: Vec<u32> = Vec.filled(n, 99)
+    let count = core.find_heads(n, graph.edge_start, graph.edge_node, graph.edge_kind, mut heads)
+    assert count >= 0
+    [heads[i] for i in 0..count.to_u64()]
+}
+
+priv fn lanes_of(graph: GraphFixture, sorted_heads: [u32]) -> LaneFixture {
+    let n = graph.node_kind.len()
+    let lanes: Vec<u32> = Vec.filled(n, 99)
+    let head_nodes: Vec<u32> = Vec.filled(sorted_heads.len(), 99)
+    let head_layout: Vec<u32> = Vec.filled(sorted_heads.len(), 99)
+    let stack: Vec<u32> = Vec.filled(n, 99)
+    let count = core.build_layout(
+        n,
+        graph.edge_start,
+        graph.edge_node,
+        graph.edge_kind,
+        sorted_heads,
+        mut lanes,
+        mut head_nodes,
+        mut head_layout,
+        mut stack
+    )
+    assert count >= 0
+    let important = count.to_u64()
+    let heads = [core.head_of(lane, head_nodes[..important], head_layout[..important]) for lane in lanes]
+    LaneFixture { lanes, heads }
+}
+
+priv fn layout_text(text: str) -> str fails { BadLine } {
+    let commits = parse_commits(text)?
+    let graph = build_commits(commits)
+    let heads = graph_heads(graph)
+    heads.sort_by({ a, b => commits.ids[a.to_u64()].cmp(commits.ids[b.to_u64()]) })
+    let layout = lanes_of(graph, heads)
+    std.text.join(["${layout.lanes[row]}|-${layout.heads[row]}" for row in 0..layout.lanes.len()], "\n")
+}
+
+priv fn head_rows(text: str, order: Vec<u32>) -> Vec<i64> fails { BadLine } {
+    let graph = parse_graph(text)?
+    let heads = graph_heads(graph)
+    for row in 0..graph.node_kind.len().to_u32() {
+        assert order.contains(row) == (row == 0 || row == 2 || heads.contains(row))
+    }
+    lanes_of(graph, order).heads
+}
+
+test "layoutBuilder headsOrder" {
+    provide { std.sys.Host } {
+        assert layout_text(read_in("layoutBuilder", "headsOrder")?)? == read_out("layoutBuilder", "headsOrder")?
+    }
+}
+
+test "layoutBuilder manyNodes" {
+    provide { std.sys.Host } {
+        assert layout_text(read_in("layoutBuilder", "manyNodes")?)? == read_out("layoutBuilder", "manyNodes")?
+    }
+}
+
+test "layoutBuilder notFullGraph" {
+    provide { std.sys.Host } {
+        assert layout_text(read_in("layoutBuilder", "notFullGraph")?)? == read_out("layoutBuilder", "notFullGraph")?
+    }
+}
+
+test "layoutBuilder oneNode" {
+    provide { std.sys.Host } {
+        assert layout_text(read_in("layoutBuilder", "oneNode")?)? == read_out("layoutBuilder", "oneNode")?
+    }
+}
+
+test "layoutBuilder oneNodeNotFullGraph" {
+    provide { std.sys.Host } {
+        assert layout_text(read_in("layoutBuilder", "oneNodeNotFullGraph")?)? == read_out("layoutBuilder", "oneNodeNotFullGraph")?
+    }
+}
+
+test "layout head order 0 2 in a linear graph" {
+    assert head_rows(LINEAR, [0, 2])? == [0, 0, 0, 0]
+}
+
+test "layout head order 2 0 in a linear graph" {
+    assert head_rows(LINEAR, [2, 0])? == [0, 0, 2, 2]
+}
+
+test "layout head order 0 1 2 in a branching graph" {
+    assert head_rows(BRANCHING, [0, 1, 2])? == [0, 1, 0, 0, 0]
+}
+
+test "layout head order 0 2 1 in a branching graph" {
+    assert head_rows(BRANCHING, [0, 2, 1])? == [0, 1, 0, 0, 0]
+}
+
+test "layout head order 1 0 2 in a branching graph" {
+    assert head_rows(BRANCHING, [1, 0, 2])? == [0, 1, 0, 1, 1]
+}
+
+test "layout head order 1 2 0 in a branching graph" {
+    assert head_rows(BRANCHING, [1, 2, 0])? == [0, 1, 2, 1, 1]
+}
+
+test "layout head order 2 0 1 in a branching graph" {
+    assert head_rows(BRANCHING, [2, 0, 1])? == [0, 1, 2, 2, 2]
+}
+
+test "layout head order 2 1 0 in a branching graph" {
+    assert head_rows(BRANCHING, [2, 1, 0])? == [0, 1, 2, 2, 2]
+}

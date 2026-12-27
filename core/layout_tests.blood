@@ -1,0 +1,291 @@
+namespace core
+
+priv struct Lanes {
+    index: [u32; 8]
+    head_nodes: [u32; 8]
+    head_layout: [u32; 8]
+    stack: [u32; 8]
+}
+
+priv fn new_lanes() -> Lanes {
+    Lanes { index: [99; 8], head_nodes: [99; 8], head_layout: [99; 8], stack: [99; 8] }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn find_heads_checked(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8], mut heads: [u32]) -> i64 {
+    find_heads(n, edge_start, edge_node, edge_kind, mut heads)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn build_layout_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    sorted_heads: [u32],
+    mut layout_index: [u32],
+    mut head_nodes: [u32],
+    mut head_layout: [u32],
+    mut stack: [u32]
+) -> i64 {
+    build_layout(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        sorted_heads,
+        mut layout_index,
+        mut head_nodes,
+        mut head_layout,
+        mut stack
+    )
+}
+
+@budget(max_heap_allocs: 0)
+priv fn head_of_checked(layout: u32, head_nodes: [u32], head_layout: [u32]) -> i64 {
+    head_of(layout, head_nodes, head_layout)
+}
+
+priv fn lay_out(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    sorted_heads: [u32],
+    mut lanes: Lanes
+) -> i64 {
+    build_layout_checked(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        sorted_heads,
+        mut lanes.index,
+        mut lanes.head_nodes,
+        mut lanes.head_layout,
+        mut lanes.stack
+    )
+}
+
+// Row 0 has the parents 3, 1 and 2, row 1 has the parent 3, and row 2 has the parent 4.
+const MERGE_START: [u32; 6] = [0, 3, 5, 7, 9, 10]
+const MERGE_NODE: [i32; 10] = [3, 1, 2, 0, 3, 0, 4, 0, 1, 2]
+const MERGE_KIND: [u8; 10] = [0; 10]
+
+test "build_layout walks the parents of a merge in record order" {
+    let lanes = new_lanes()
+    let heads: [u32; 5] = [99; 5]
+    assert find_heads_checked(5, MERGE_START, MERGE_NODE, MERGE_KIND, mut heads) == 1
+    assert heads == [0, 99, 99, 99, 99]
+    assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, heads[..1], mut lanes) == 1
+    assert lanes.index == [1, 2, 3, 1, 3, 99, 99, 99]
+    assert lanes.head_nodes == [0, 99, 99, 99, 99, 99, 99, 99]
+    assert lanes.head_layout == [1, 99, 99, 99, 99, 99, 99, 99]
+}
+
+test "build_layout skips a head that already has a lane number" {
+    let lanes = new_lanes()
+    assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, [2, 2, 4, 0, 3, 0], mut lanes) == 2
+    assert lanes.index == [2, 3, 1, 2, 1, 99, 99, 99]
+    assert lanes.head_nodes[..3] == [2, 0, 99]
+    assert lanes.head_layout[..3] == [1, 2, 99]
+}
+
+test "build_layout gives lane number 0 to a row that no head reaches" {
+    let lanes = new_lanes()
+    assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, [1], mut lanes) == 1
+    assert lanes.index == [0, 1, 0, 1, 0, 99, 99, 99]
+    assert head_of_checked(lanes.index[0], lanes.head_nodes[..1], lanes.head_layout[..1]) == 1
+
+    assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, [], mut lanes) == 0
+    assert lanes.index[..5] == [0, 0, 0, 0, 0]
+}
+
+test "find_heads and build_layout follow usual and dotted edges only" {
+    // Row 0 has a parent that is not loaded, a dotted edge to row 2 and an arrow down to id 1. Row 1 has an arrow up to id 0.
+    let start: [u32; 4] = [0, 3, 4, 5]
+    let node: [i32; 5] = [-2, 2, 1, 0, 0]
+    let kind: [u8; 5] = [2, 1, 4, 3, 1]
+    let lanes = new_lanes()
+    let heads: [u32; 3] = [99; 3]
+    assert find_heads_checked(3, start, node, kind, mut heads) == 2
+    assert heads == [0, 1, 99]
+    assert lay_out(3, start, node, kind, heads[..2], mut lanes) == 2
+    assert lanes.index[..4] == [1, 2, 1, 99]
+    assert lanes.head_nodes[..3] == [0, 1, 99]
+}
+
+test "find_heads and build_layout accept an empty graph" {
+    let lanes = new_lanes()
+    assert find_heads_checked(0, [0], [], [], mut lanes.index[..0]) == 0
+    assert build_layout_checked(
+        0,
+        [0],
+        [],
+        [],
+        [],
+        mut lanes.index[..0],
+        mut lanes.head_nodes[..0],
+        mut lanes.head_layout[..0],
+        mut lanes.stack[..0]
+    ) == 0
+    assert lay_out(0, [0], [], [], [0], mut lanes) == OUT_OF_RANGE
+}
+
+test "find_heads needs room for each head and no more" {
+    let heads: [u32; 3] = [99; 3]
+    let start: [u32; 4] = [0, 0, 0, 0]
+    for size in 0..3 {
+        assert find_heads(3, start, [], [], mut heads[..size]) == TOO_SMALL
+    }
+    assert find_heads(3, start, [], [], mut heads) == 3
+    assert heads == [0, 1, 2]
+}
+
+test "find_heads and build_layout refuse arrays that are too small" {
+    let lanes = new_lanes()
+    let heads: [u32; 2] = [2, 0]
+    for size in 0..6 {
+        assert find_heads(5, MERGE_START[..size], MERGE_NODE, MERGE_KIND, mut lanes.index) == TOO_SMALL
+        assert lay_out(5, MERGE_START[..size], MERGE_NODE, MERGE_KIND, heads, mut lanes) == TOO_SMALL
+    }
+    for size in 0..10 {
+        assert find_heads(5, MERGE_START, MERGE_NODE[..size], MERGE_KIND, mut lanes.index) == TOO_SMALL
+        assert find_heads(5, MERGE_START, MERGE_NODE, MERGE_KIND[..size], mut lanes.index) == TOO_SMALL
+        assert lay_out(5, MERGE_START, MERGE_NODE[..size], MERGE_KIND, heads, mut lanes) == TOO_SMALL
+        assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND[..size], heads, mut lanes) == TOO_SMALL
+    }
+    for size in 0..5 {
+        assert sized_layout(size, 2, 2, 5, heads, mut lanes) == TOO_SMALL
+        assert sized_layout(5, 2, 2, size, heads, mut lanes) == TOO_SMALL
+    }
+    for size in 0..2 {
+        assert sized_layout(5, size, 2, 5, heads, mut lanes) == TOO_SMALL
+        assert sized_layout(5, 2, size, 5, heads, mut lanes) == TOO_SMALL
+    }
+    assert lanes.index == [99; 8]
+    assert lanes.head_nodes == [99; 8]
+    assert lanes.head_layout == [99; 8]
+    assert sized_layout(5, 2, 2, 5, heads, mut lanes) == 2
+}
+
+priv fn sized_layout(index: u64, nodes: u64, layout: u64, stack: u64, heads: [u32], mut lanes: Lanes) -> i64 {
+    build_layout(
+        5,
+        MERGE_START,
+        MERGE_NODE,
+        MERGE_KIND,
+        heads,
+        mut lanes.index[..index],
+        mut lanes.head_nodes[..nodes],
+        mut lanes.head_layout[..layout],
+        mut lanes.stack[..stack]
+    )
+}
+
+test "build_layout refuses a head outside the graph and changes nothing" {
+    let lanes = new_lanes()
+    assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, [0, 5], mut lanes) == OUT_OF_RANGE
+    assert lay_out(5, MERGE_START, MERGE_NODE, MERGE_KIND, [4294967295, 0], mut lanes) == OUT_OF_RANGE
+    assert lanes.index == [99; 8]
+    assert lanes.head_nodes == [99; 8]
+}
+
+const LANE_STARTS: [u32; 5] = [0, 1, 2, 3, 4294967295]
+const LANE_NODES: [i32; 7] = [-2147483648, -2, -1, 0, 1, 2, 2147483647]
+const LANE_KINDS: [u8; 7] = [0, 1, 2, 3, 4, 5, 255]
+
+test "find_heads and build_layout return a code for any array contents" {
+    let done: u64 = 0
+    let refused: u64 = 0
+    for pick in 0..5 * 5 * 5 * 7 * 7 * 7 * 7 {
+        let start: [u32; 3] = [LANE_STARTS[pick % 5], LANE_STARTS[pick / 5 % 5], LANE_STARTS[pick / 25 % 5]]
+        let node: [i32; 2] = [LANE_NODES[pick / 125 % 7], LANE_NODES[pick / 875 % 7]]
+        let kind: [u8; 2] = [LANE_KINDS[pick / 6125 % 7], LANE_KINDS[pick / 42875]]
+        let lanes = new_lanes()
+        let heads: [u32; 2] = [99; 2]
+        let found = find_heads(2, start, node, kind, mut heads)
+        let built = build_layout(
+            2,
+            start,
+            node,
+            kind,
+            [1, 0],
+            mut lanes.index[..2],
+            mut lanes.head_nodes[..2],
+            mut lanes.head_layout[..2],
+            mut lanes.stack[..2]
+        )
+        if built < 0 {
+            assert found == built
+            assert built == OUT_OF_RANGE || built == TOO_SMALL
+            assert lanes.index == [99; 8]
+            refused += 1
+        } else {
+            assert found >= 0
+            assert built == 2
+            done += 1
+        }
+    }
+    assert done > 0
+    assert refused > 0
+}
+
+test "build_layout walks a chain of 100000 commits" {
+    let start: [u32; 100001] = [0; 100001]
+    let node: [i32; 200000] = [0; 200000]
+    let kind: [u8; 200000] = [0; 200000]
+    let index: [u32; 100000] = [99; 100000]
+    let stack: [u32; 100000] = [99; 100000]
+    let head_nodes: [u32; 1] = [99]
+    let head_layout: [u32; 1] = [99]
+    let at: u64 = 0
+    for row in 0..100000 {
+        if row > 0 {
+            node[at] = row.to_i32() - 1
+            at += 1
+        }
+        if row < 99999 {
+            node[at] = row.to_i32() + 1
+            at += 1
+        }
+        start[row + 1] = at.to_u32()
+    }
+    assert find_heads_checked(100000, start, node, kind, mut head_nodes) == 1
+    assert head_nodes == [0]
+    assert build_layout_checked(
+        100000,
+        start,
+        node,
+        kind,
+        [0],
+        mut index,
+        mut head_nodes,
+        mut head_layout,
+        mut stack
+    ) == 1
+    for row in 0..100000 {
+        assert index[row] == 1
+    }
+}
+
+test "head_of gives the last head whose lane number is at most the given one" {
+    let nodes: [u32; 3] = [7, 0, 4]
+    let lanes: [u32; 3] = [2, 5, 6]
+    assert head_of_checked(2, nodes, lanes) == 7
+    assert head_of_checked(4, nodes, lanes) == 7
+    assert head_of_checked(5, nodes, lanes) == 0
+    assert head_of_checked(6, nodes, lanes) == 4
+    assert head_of_checked(4294967295, nodes, lanes) == 4
+    assert head_of_checked(5, nodes[..1], lanes[..1]) == 7
+}
+
+test "head_of gives the first head for a lane number below every head" {
+    assert head_of_checked(0, [7, 0, 4], [2, 5, 6]) == 7
+    assert head_of_checked(1, [7, 0, 4], [2, 5, 6]) == 7
+}
+
+test "head_of refuses an empty head list and a short row list" {
+    assert head_of_checked(1, [], []) == OUT_OF_RANGE
+    assert head_of_checked(1, [7], [1, 2]) == TOO_SMALL
+}

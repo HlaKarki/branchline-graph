@@ -1,0 +1,185 @@
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/{impl/permanent/{GraphLayoutBuilder,GraphLayoutImpl},utils/{DfsUtil,LinearGraphUtils}}.{kt,java} at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace core
+
+priv const EDGE_DOTTED: u8 = 1
+priv const EDGE_ARROW_DOWN: u8 = 4
+
+pub fn find_heads(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8], mut heads: [u32]) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    let count: u64 = 0
+    for row in 0..n {
+        if has_child(row, edge_start, edge_node, edge_kind) {
+            continue
+        }
+        if count == heads.len() {
+            return TOO_SMALL
+        }
+        heads[count] = row.to_u32()
+        count += 1
+    }
+    count.to_i64()
+}
+
+/// `stack` needs `n` elements. A row that no head reaches gets lane number 0. An error code leaves every array as it was.
+pub fn build_layout(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    sorted_heads: [u32],
+    mut layout_index: [u32],
+    mut head_nodes: [u32],
+    mut head_layout: [u32],
+    mut stack: [u32]
+) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    let given = sorted_heads.len()
+    if layout_index.len() < n || stack.len() < n || head_nodes.len() < given || head_layout.len() < given {
+        return TOO_SMALL
+    }
+    for i in 0..given {
+        if sorted_heads[i].to_u64() >= n {
+            return OUT_OF_RANGE
+        }
+    }
+
+    for row in 0..n {
+        layout_index[row] = 0
+    }
+    let lane: u32 = 1
+    let important: u64 = 0
+    for i in 0..given {
+        let head = sorted_heads[i].to_u64()
+        if layout_index[head] != 0 {
+            continue
+        }
+        head_nodes[important] = sorted_heads[i]
+        head_layout[important] = lane
+        important += 1
+        lane = walk_down(head, lane, edge_start, edge_node, edge_kind, mut layout_index, mut stack)
+    }
+    important.to_i64()
+}
+
+/// Pass `head_nodes` and `head_layout` cut to the number of important heads. A lane number below every head gives the first head.
+pub fn head_of(layout: u32, head_nodes: [u32], head_layout: [u32]) -> i64 {
+    if head_nodes.len() < head_layout.len() {
+        return TOO_SMALL
+    }
+    if head_layout.is_empty() {
+        return OUT_OF_RANGE
+    }
+    let low: u64 = 0
+    let high = head_layout.len()
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if head_layout[middle] <= layout {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+    head_nodes[low].to_i64()
+}
+
+priv fn check_edges(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8]) -> i64 {
+    if edge_start.len() <= n {
+        return TOO_SMALL
+    }
+    if edge_start[0] != 0 {
+        return OUT_OF_RANGE
+    }
+    for row in 0..n {
+        if edge_start[row] > edge_start[row + 1] {
+            return OUT_OF_RANGE
+        }
+    }
+    let entries = edge_start[n].to_u64()
+    if edge_node.len() < entries || edge_kind.len() < entries {
+        return TOO_SMALL
+    }
+    for row in 0..n {
+        for i in edge_start[row].to_u64()..edge_start[row + 1].to_u64() {
+            if edge_kind[i] > EDGE_ARROW_DOWN {
+                return OUT_OF_RANGE
+            }
+            let node = edge_node[i]
+            if joins_rows(edge_kind[i]) && (node < 0 || node.to_u64() >= n || node.to_u64() == row) {
+                return OUT_OF_RANGE
+            }
+        }
+    }
+    0
+}
+
+priv fn joins_rows(kind: u8) -> bool {
+    kind == EDGE_USUAL || kind == EDGE_DOTTED
+}
+
+priv fn has_child(row: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8]) -> bool {
+    for i in edge_start[row].to_u64()..edge_start[row + 1].to_u64() {
+        if joins_rows(edge_kind[i]) && edge_node[i].to_u64() < row {
+            return true
+        }
+    }
+    false
+}
+
+// The stack holds edge entries, so a merge with many parents resumes after the last one it followed.
+priv fn walk_down(
+    head: u64,
+    first_lane: u32,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    mut layout_index: [u32],
+    mut stack: [u32]
+) -> u32 {
+    let lane = first_lane
+    let depth: u64 = 0
+    let row = head
+    let at = edge_start[row].to_u64()
+    let first_visit = true
+    layout_index[row] = lane
+    while true {
+        let end = edge_start[row + 1].to_u64()
+        while at < end && !leads_to_new_row(row, at, edge_node, edge_kind, layout_index) {
+            at += 1
+        }
+        if at < end {
+            // Each push numbers a new row below the head, so the depth stays under the row count.
+            stack[depth] = at.to_u32()
+            depth += 1
+            row = edge_node[at].to_u64()
+            at = edge_start[row].to_u64()
+            first_visit = true
+            layout_index[row] = lane
+            continue
+        }
+        if first_visit {
+            lane += 1
+            first_visit = false
+        }
+        if depth == 0 {
+            break
+        }
+        depth -= 1
+        at = stack[depth].to_u64() + 1
+        row = if depth == 0 { head } else { edge_node[stack[depth - 1].to_u64()].to_u64() }
+    }
+    lane
+}
+
+priv fn leads_to_new_row(row: u64, at: u64, edge_node: [i32], edge_kind: [u8], layout_index: [u32]) -> bool {
+    if !joins_rows(edge_kind[at]) {
+        return false
+    }
+    let node = edge_node[at].to_u64()
+    node > row && layout_index[node] == 0
+}
