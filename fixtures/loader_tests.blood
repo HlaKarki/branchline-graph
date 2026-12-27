@@ -1,0 +1,90 @@
+namespace fixtures
+
+const LONG_HIDDEN_ROW_1: [i32; 43] = [
+    1, 0, 5,
+    15, 0, 0, 0, 0, 35, core.NONE, 0,
+    1, 0, 0, 0, 0, 35, core.NONE, 0,
+    1, 1, 0, 2, 0, 1, core.NONE, 0,
+    3, 1, 0, 2, 1, 2, core.NONE, 0,
+    0, 1, core.NONE, 2, 1, core.NONE, core.NONE, core.NONE
+]
+const LONG_HIDDEN_ROW_34: [i32; 43] = [
+    34, 0, 5,
+    3, 0, 0, 0, 0, 35, core.NONE, 0,
+    13, 0, 0, 0, 0, 35, core.NONE, 0,
+    1, 1, 0, 2, 33, 34, core.NONE, 0,
+    3, 1, 0, 2, 34, 35, core.NONE, 0,
+    0, 1, core.NONE, 2, 34, core.NONE, core.NONE, core.NONE
+]
+const LONG_SHOWN_ROW_1: [i32; 43] = [
+    1, 0, 5,
+    7, 0, 0, 0, 0, 35, core.NONE, 0,
+    1, 0, 0, 0, 0, 35, core.NONE, 0,
+    1, 1, 0, 2, 0, 1, core.NONE, 0,
+    3, 1, 1, 2, 1, 2, core.NONE, 0,
+    0, 1, core.NONE, 2, 1, core.NONE, core.NONE, core.NONE
+]
+const LONG_SHOWN_ROW_34: [i32; 43] = [
+    34, 0, 5,
+    3, 0, 0, 0, 0, 35, core.NONE, 0,
+    5, 0, 0, 0, 0, 35, core.NONE, 0,
+    1, 1, 1, 2, 33, 34, core.NONE, 0,
+    3, 1, 0, 2, 34, 35, core.NONE, 0,
+    0, 1, core.NONE, 2, 34, core.NONE, core.NONE, core.NONE
+]
+
+priv fn long_line_history() -> str {
+    let text = "r0|-r35 r1"
+    for row in 1..36u64 {
+        text.push("\nr${row}|-r${row + 1}")
+    }
+    text.push("\nr36|-x")
+    text
+}
+
+priv fn colored_rows(graph: GraphFixture, start: u64, count: u64, limits: LineLimits) -> Vec<i32> {
+    let lanes = lanes_of(graph, [0]).lanes
+    let rows = packed_rows(graph, lanes, start, count, limits)
+    let words = rows.len()
+    assert core.color_rows(mut rows, words, lanes, [0], [1], [0]) == 0
+    rows
+}
+
+priv fn checksum(values: [i32]) -> i32 {
+    let sum: i32 = 0
+    for value in values {
+        sum = sum.wrapping_mul(31).wrapping_add(value)
+    }
+    sum
+}
+
+test "a line of 35 rows gives the packed rows that the loader test expects" {
+    let graph = build_commits(parse_commits(long_line_history())?)
+    let hidden = colored_rows(graph, 0, 37, HIDDEN_LIMITS)
+    assert hidden.len() == 1031
+    assert checksum(hidden) == 191867711
+    assert colored_rows(graph, 1, 1, HIDDEN_LIMITS).view_of() == LONG_HIDDEN_ROW_1
+    assert colored_rows(graph, 34, 1, HIDDEN_LIMITS).view_of() == LONG_HIDDEN_ROW_34
+    let shown = colored_rows(graph, 0, 37, SHOWN_LIMITS)
+    assert shown.len() == 1543
+    assert checksum(shown) == 1607390783
+    assert colored_rows(graph, 1, 1, SHOWN_LIMITS).view_of() == LONG_SHOWN_ROW_1
+    assert colored_rows(graph, 34, 1, SHOWN_LIMITS).view_of() == LONG_SHOWN_ROW_34
+}
+
+test "branch names with accents and mixed case walk in the order that the loader test expects" {
+    let names: [str; 8] = ["Éb", "z", "b10", "été", "éa", "B2", "Été", "b2"]
+    let refs = ""
+    let entries: Vec<u32> = []
+    for row in 0..8u64 {
+        for value in [row.to_u32(), 3, refs.len().to_u32(), names[row].len().to_u32(), 1] {
+            entries.push(value)
+        }
+        refs.push(names[row])
+    }
+    let sorted: [u32; 16] = [99; 16]
+    let scratch: [u32; 8] = [99; 8]
+    let need: [u64; 2] = [0, 0]
+    assert core.order_heads(refs, mut entries, 8, [0, 1, 2, 3, 4, 5, 6, 7], mut sorted, mut scratch, mut need) == 8
+    assert sorted[..8] == [5, 7, 2, 1, 4, 0, 6, 3]
+}

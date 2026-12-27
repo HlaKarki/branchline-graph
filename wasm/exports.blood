@@ -9,3 +9,227 @@ pub fn bg_abi() -> u32 {
 pub fn bg_fill(mut out: [u32], value: u32) -> i64 {
     core.fill(mut out, value)
 }
+
+@export("bg_parse_chunk")
+pub fn bg_parse_chunk(
+    bytes: [u8],
+    mut st: [u64],
+    mut keys: [u8],
+    mut table: [u32],
+    mut node_of_hash: [i32],
+    mut hash_of_row: [u32],
+    mut time: [i64],
+    mut parent_start: [u32],
+    mut parents: [i32]
+) -> i64 {
+    core.parse_chunk(
+        bytes,
+        mut st,
+        mut keys,
+        mut table,
+        mut node_of_hash,
+        mut hash_of_row,
+        mut time,
+        mut parent_start,
+        mut parents
+    )
+}
+
+@export("bg_rehash")
+pub fn bg_rehash(keys: [u8], st: [u64], mut table: [u32]) -> i64 {
+    core.rehash(keys, st, mut table)
+}
+
+@export("bg_find_hash")
+pub fn bg_find_hash(hex: [u8], st: [u64], keys: [u8], table: [u32]) -> i64 {
+    core.find_hash(hex, st, keys, table)
+}
+
+@export("bg_write_hash")
+pub fn bg_write_hash(hash_id: u64, st: [u64], keys: [u8], mut out: [u8]) -> i64 {
+    core.write_hash(hash_id, st, keys, mut out)
+}
+
+@export("bg_resolve_parents")
+pub fn bg_resolve_parents(
+    mut st: [u64],
+    mut node_of_hash: [i32],
+    mut parent_start: [u32],
+    mut parents: [i32],
+    mut not_loaded: [u32]
+) -> i64 {
+    core.resolve_parents(mut st, mut node_of_hash, mut parent_start, mut parents, mut not_loaded)
+}
+
+@export("bg_count_edges")
+pub fn bg_count_edges(st: [u64], parent_start: [u32], parents: [i32]) -> i64 {
+    core.count_edges(st, parent_start, parents)
+}
+
+@export("bg_build_graph")
+pub fn bg_build_graph(
+    mut st: [u64],
+    parent_start: [u32],
+    parents: [i32],
+    mut edge_start: [u32],
+    mut edge_node: [i32],
+    mut edge_kind: [u8]
+) -> i64 {
+    core.build_graph(mut st, parent_start, parents, mut edge_start, mut edge_node, mut edge_kind)
+}
+
+@export("bg_find_heads")
+pub fn bg_find_heads(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8], mut heads: [u32]) -> i64 {
+    core.find_heads(n, edge_start, edge_node, edge_kind, mut heads)
+}
+
+@export("bg_build_layout")
+pub fn bg_build_layout(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    sorted_heads: [u32],
+    mut layout_index: [u32],
+    mut head_nodes: [u32],
+    mut head_layout: [u32],
+    mut stack: [u32]
+) -> i64 {
+    core.build_layout(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        sorted_heads,
+        mut layout_index,
+        mut head_nodes,
+        mut head_layout,
+        mut stack
+    )
+}
+
+@export("bg_head_of")
+pub fn bg_head_of(layout: u32, head_nodes: [u32], head_layout: [u32]) -> i64 {
+    core.head_of(layout, head_nodes, head_layout)
+}
+
+@export("bg_parse_refs")
+pub fn bg_parse_refs(
+    refs: [u8],
+    mut st: [u64],
+    keys: [u8],
+    table: [u32],
+    node_of_hash: [i32],
+    mut ref_entries: [u32]
+) -> i64 {
+    core.parse_refs(refs, mut st, keys, table, node_of_hash, mut ref_entries)
+}
+
+@export("bg_order_heads")
+pub fn bg_order_heads(
+    refs: [u8],
+    mut ref_entries: [u32],
+    ref_count: u64,
+    graph_heads: [u32],
+    mut sorted_heads: [u32],
+    mut scratch: [u32],
+    mut need: [u64]
+) -> i64 {
+    core.order_heads(refs, mut ref_entries, ref_count, graph_heads, mut sorted_heads, mut scratch, mut need)
+}
+
+@export("bg_color_heads")
+pub fn bg_color_heads(
+    refs: [u8],
+    ref_entries: [u32],
+    ref_count: u64,
+    head_nodes: [u32],
+    mut head_color: [i32]
+) -> i64 {
+    core.color_heads(refs, ref_entries, ref_count, head_nodes, mut head_color)
+}
+
+@export("bg_edges_in_row")
+pub fn bg_edges_in_row(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    row: u64,
+    mut out: [i32],
+    mut need: [u64]
+) -> i64 {
+    core.edges_in_row(n, edge_start, edge_node, edge_kind, row, mut out, mut need)
+}
+
+@export("bg_gen_rows")
+pub fn bg_gen_rows(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    layout_of_row: [u32],
+    start: u64,
+    count: u64,
+    long_edge: u32,
+    visible_part: u32,
+    arrow_edge: u32,
+    mut scratch: [i32],
+    mut out: [i32],
+    mut need: [u64]
+) -> i64 {
+    core.gen_rows(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        layout_of_row,
+        start,
+        count,
+        long_edge,
+        visible_part,
+        arrow_edge,
+        mut scratch,
+        mut out,
+        mut need
+    )
+}
+
+@export("bg_color_rows")
+pub fn bg_color_rows(
+    mut packed: [i32],
+    words: u64,
+    layout_index: [u32],
+    head_nodes: [u32],
+    head_layout: [u32],
+    head_color: [i32]
+) -> i64 {
+    core.color_rows(mut packed, words, layout_index, head_nodes, head_layout, head_color)
+}
+
+@export("bg_sample_widths")
+pub fn bg_sample_widths(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    long_edge: u32,
+    visible_part: u32,
+    arrow_edge: u32,
+    mut widths: [u32],
+    mut scratch: [i32],
+    mut need: [u64]
+) -> i64 {
+    core.sample_widths(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        long_edge,
+        visible_part,
+        arrow_edge,
+        mut widths,
+        mut scratch,
+        mut need
+    )
+}

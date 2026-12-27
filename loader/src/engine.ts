@@ -1,3 +1,4 @@
+import type { WasmArray } from './array.js'
 import { EngineError } from './errors.js'
 
 type WasmFunction = (...args: (number | bigint)[]) => number | bigint | undefined
@@ -6,6 +7,25 @@ interface WasmExports {
   readonly memory: WebAssembly.Memory
   readonly [name: string]: WebAssembly.ExportValue
 }
+
+/** An array in WebAssembly memory, or the first part of one. */
+export interface ArrayPart {
+  readonly ptr: number
+  readonly length: number
+}
+
+/** A `u64` parameter takes a bigint, and an array stands for its pointer and its length. */
+export type CallArgument = number | bigint | ArrayPart
+
+/** The arrays of an export that writes to `need` how long the other two must be. */
+export interface SizedArrays {
+  readonly output: WasmArray
+  readonly scratch: WasmArray
+  readonly need: WasmArray<BigUint64Array>
+}
+
+export const BAD_INPUT = -1
+const TOO_SMALL = -3
 
 const MAX_WASM_BYTES = 2 ** 32 - 1
 
@@ -33,6 +53,14 @@ export class Engine {
     return this.#live().memory.buffer as ArrayBuffer
   }
 
+  get isLive(): boolean {
+    return this.#exports !== undefined
+  }
+
+  assertLive(): void {
+    this.#live()
+  }
+
   alloc(bytes: number): number {
     this.#live()
     if (this.#usedBytes + bytes > this.#maxBytes) {
@@ -51,8 +79,26 @@ export class Engine {
     this.#usedBytes -= bytes
   }
 
-  call(name: string, ...args: (number | bigint)[]): number {
-    return this.#invoke(name, args)
+  /** Returns the result as it is, error codes included. */
+  call(name: string, ...args: CallArgument[]): number {
+    const flat = args.flatMap((arg) => (typeof arg === 'object' ? [arg.ptr, arg.length] : [arg]))
+    return this.#invoke(name, flat)
+  }
+
+  /** For an export whose error codes can only mean a mistake in the loader. */
+  callOrFail(name: string, ...args: CallArgument[]): number {
+    return this.orFail(name, this.call(name, ...args))
+  }
+
+  /** Grows `output` and `scratch` when the export asks for more room. List all three arrays in `args` too. */
+  callSized(name: string, { output, scratch, need }: SizedArrays, ...args: CallArgument[]): number {
+    const result = this.call(name, ...args)
+    if (result !== TOO_SMALL) return this.orFail(name, result)
+    const [outputLength = 0, scratchLength = 0] = Array.from(need.values, Number)
+    if (outputLength <= output.length && scratchLength <= scratch.length) return this.orFail(name, result)
+    output.reserve(outputLength)
+    scratch.reserve(scratchLength)
+    return this.callOrFail(name, ...args)
   }
 
   drop(): void {
@@ -64,6 +110,12 @@ export class Engine {
       throw new EngineError('EngineFailed', 'This graph engine has stopped. Load the graph again to continue.')
     }
     return this.#exports
+  }
+
+  orFail(name: string, result: number): number {
+    if (result >= 0) return result
+    this.drop()
+    throw new EngineError('EngineFailed', `The graph engine returned ${result} from ${name}.`)
   }
 
   #invoke(name: string, args: (number | bigint)[]): number {
