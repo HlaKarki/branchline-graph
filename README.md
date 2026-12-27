@@ -18,7 +18,7 @@ Branchline graph turns the commit records of `git log` into the rows of a commit
 These are the newest 7 commits of Git 2.48.0, as the command printed them in a clone of [git/git](https://github.com/git/git). `refs.txt` comes from the first command under [Print a graph](#print-a-graph).
 
 ```sh
-git log --date-order --format='%H %ct %P' v2.48.0 | branchline-graph draw --refs refs.txt --max-count 7
+git log --date-order --no-show-signature --format='%H %ct %P' v2.48.0 | branchline-graph draw --refs refs.txt --max-count 7
 ```
 
 Version 0.1.0 loads a history once and draws all of it. It does not filter commits, collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
@@ -27,23 +27,70 @@ Version 0.1.0 loads a history once and draws all of it. It does not filter commi
 
 The package is not on npm, so you build it from this repository.
 
+### Get the tools
+
 You need:
 
-- Blood 0.0.24
-- Clang 16 or later with a WebAssembly target, which Apple's Clang does not have
-- `wasm-ld`
-- Bun
+- Blood 0.0.24. Its installer takes the latest version unless you name one.
+- Clang 16 or later with a WebAssembly target. `clang --print-targets` must list `wasm32`. Apple clang 21 has it.
+- `wasm-ld`, which is part of LLD
+- Bun 1.4.5, or a later version. An older one may not read `loader/bun.lock`.
 - Node 22.18 or later in version 22, or Node 23.6 or later
+
+On macOS, with [Homebrew](https://brew.sh):
+
+```sh
+# Clang, if you do not have the Command Line Tools
+xcode-select --install
+# wasm-ld
+brew install lld
+# Node
+brew install node
+# Bun
+brew install oven-sh/bun/bun
+# Blood
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.24
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+If your Clang does not list `wasm32`, run `brew install llvm` and `export BLOOD_CC="$(brew --prefix llvm)/bin/clang"`.
+
+On Ubuntu 24.04, which has [not been tried](#what-is-not-tested):
+
+```sh
+# Clang and wasm-ld
+sudo apt-get update
+sudo apt-get install -y clang-18 lld-18 git curl unzip
+export BLOOD_CC=/usr/bin/clang-18 BLOOD_WASM_LD=/usr/bin/wasm-ld-18
+# Bun
+curl -fsSL https://bun.com/install | bash
+# Blood
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.24
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+For Node on Ubuntu, follow [the download page of Node](https://nodejs.org/en/download).
 
 If Blood does not find your Clang or your `wasm-ld`, set `BLOOD_CC` and `BLOOD_WASM_LD` to their paths.
 
-1. Build the WebAssembly file:
+### Build and install the package
+
+1. Clone this repository and go to its folder:
+
+   ```sh
+   git clone <address of this repository> branchline-graph
+   cd branchline-graph
+   ```
+
+2. Build the WebAssembly file:
 
    ```sh
    scripts/build-wasm.sh
    ```
 
-2. Build and pack the package:
+3. Build and pack the package:
 
    ```sh
    cd loader
@@ -51,10 +98,16 @@ If Blood does not find your Clang or your `wasm-ld`, set `BLOOD_CC` and `BLOOD_W
    npm pack
    ```
 
-3. Install the packed file, for the command or in your own project:
+4. Install the packed file. For the `branchline-graph` command, install it globally:
 
    ```sh
    npm install --global ./branchline-graph-0.1.0.tgz
+   ```
+
+   To use it in your own program, run this in the folder of your project instead:
+
+   ```sh
+   npm install <path to branchline-graph>/loader/branchline-graph-0.1.0.tgz
    ```
 
 The built package runs on Node `^20.16.0 || >=22.3.0` and has no dependencies.
@@ -65,12 +118,16 @@ Run these in a Git repository:
 
 ```sh
 git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)' > refs.txt
-git log --all --date-order --format='%H %ct %P' | branchline-graph draw --refs refs.txt
+git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --refs refs.txt
 ```
 
 An annotated tag is an object of its own, so the first command writes the commit that the tag points at. The graph knows only commits, and ignores a ref to anything else.
 
-You can load part of a history. The last commit then draws no line to a parent outside the input, so `git log -n 60 --date-order --format='%H %ct %P' | branchline-graph draw` ends as if its last commit were a root.
+`--no-show-signature` keeps the text of signatures out of the output. Git adds it when `log.showSignature` is on in your settings.
+
+If you made commits on a detached HEAD, the first command gives them no name and no colour. Add HEAD to the file with `echo "$(git rev-parse HEAD) HEAD" >> refs.txt`.
+
+You can load part of a history. The last commit then draws no line to a parent outside the input, so `git log -n 60 --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw` ends as if its last commit were a root.
 
 | Flag | What it does |
 | --- | --- |
@@ -81,6 +138,8 @@ You can load part of a history. The last commit then draws no line to a parent o
 | `--version` | Shows the version |
 
 `--color auto` colours a terminal that has 256 colours or more, unless `NO_COLOR` is set. It ignores `FORCE_COLOR`, so use `--color always` to colour a pipe.
+
+`draw` stops at a row that is more than 2,000 columns wide, because the text of such a row takes too much memory. It exits with code 1, and the message names the `--max-count` that draws the rows above it. The widest row of the Linux kernel has 536 columns. The library has no such limit.
 
 | Glyph | Meaning |
 | --- | --- |
@@ -96,13 +155,13 @@ You can load part of a history. The last commit then draws no line to a parent o
 
 ## Use it in your program
 
-This prints the first 4 rows of the history above. Run it in a clone of git/git.
+This program prints the first 4 rows of the history above. Save it as `graph.mjs` in a project that has the package:
 
 ```js
 import { spawn } from 'node:child_process'
 import { colorOf, Graph, unpackRows } from 'branchline-graph'
 
-const git = spawn('git', ['log', '--date-order', '--format=%H %ct %P', 'v2.48.0'])
+const git = spawn('git', ['log', '--date-order', '--no-show-signature', '--format=%H %ct %P', 'v2.48.0'])
 const loader = Graph.begin()
 for await (const bytes of git.stdout) loader.push(bytes)
 const graph = loader.finish()
@@ -117,6 +176,14 @@ console.log(graph.commitCount, 'commits, recommended width', view.recommendedWid
 view.free()
 graph.free()
 ```
+
+Run it in that project. `GIT_DIR` tells Git where your clone of git/git is:
+
+```sh
+GIT_DIR=<path to your clone of git/git>/.git node graph.mjs
+```
+
+It prints:
 
 ```
 fbe8d30 column 0 colour null lines [ '0 to 0' ]
@@ -183,11 +250,13 @@ A call that fails throws an `EngineError` with one of these codes:
 
 | `code` | Cause | Afterwards |
 | --- | --- | --- |
-| `BadRecord` | A line of the input is not `<hash> <commit time> <parent hashes>`. `line` has its number | Start a new loader |
+| `BadRecord` | A line of the input is not `<hash> <commit time> <parent hashes>`, repeats a commit, or lists a commit below its parent. `line` has its number | Start a new loader |
 | `BadRef` | A line of the refs is not `<hash> <full ref name>`. `line` has its number | Start a new loader |
 | `TooLarge` | The graph needs more than `maxBytes`, or the system has no more memory | After `push` or `finish`, start a new loader. After a call on a graph or a view, you can continue |
-| `OutOfRange` | An argument is outside its range | Call again with a valid argument |
+| `OutOfRange` | An argument has the wrong type or is outside its range | Call again with a valid argument |
 | `EngineFailed` | `graph.wasm` cannot be read or started, the engine stopped, or you called something after `free` or `finish` | Read the message. If the engine stopped, load the graph again |
+
+A commit with a broken date does not stop the load. If its commit time is missing or too large, it gets the time 0. Nothing in this version reads the time, so the graph looks the same.
 
 ## How close it is to JetBrains
 
@@ -203,7 +272,7 @@ The rows were compared with those of the compiled graph code in WebStorm 2026.3.
 | `long` in `loader/test/golden` | 268 | 6 | 6 branches and 5 tags |
 | The Linux kernel | 1,531,081 | 1 | None |
 
-Git and the Linux kernel show that the rows of a long real history match. With 1 tip each, they do not test the order of the tips. The shortened Git history tests that order and the colours that come from it. Its commits are real, but its branches are not: half of the tags were renamed to branches for the check. Its refs change the columns in 29,799 of the 78,404 rows.
+Git and the Linux kernel show that the rows of a long real history match. With 1 tip each, they do not test the order of the tips. The shortened Git history tests that order and the colours that come from it. Its commits are real, but its branches are not: half of the tags were renamed to branches for the check. Its refs move a dot or a line to another column in 29,007 of the 78,404 rows. 26 of the 519 tips have no ref. The check numbered them by row, as this engine does, so it does not test their order.
 
 The check has 2 more limits. It ran with long lines cut, as a new view has them. And the order of the refs did not come from compiled code: a few lines written for the check, after the JetBrains source, sorted the names and turned them into colour numbers.
 
@@ -223,37 +292,40 @@ The core uses none. The loader gives each graph a random hash seed, to stop a pr
 
 `node bench/run.ts` loads the history of the Linux kernel in 3 engines: the native build, the WebAssembly file under Node, and a TypeScript baseline that parses the records, builds the edges and orders the lanes, but does not sort the branch tips, pick colours or make rows. The first run downloads about 900 MB. `node bench/run.ts --commits 100000` measures a made-up history and downloads nothing. Run `scripts/check.sh` first, because the benchmark needs its builds.
 
-The table is from commit `4477b08`, on an Apple M2 Max with 12 cores. The command names the newest commit to load, so you can load the same history:
+The table is from commit `7cc75b6`, on an Apple M2 Max with 12 cores. The command names the newest commit to load, so you can load the same history:
 
 ```sh
 node bench/run.ts --head a79543c10b2022bbe6bc557a4c2f945f3b959e9e
 ```
 
-The machine was busy: the load average was 372.5. Read the CPU times, because the wall times include waiting for a core.
+The machine was busy: the load average was 199.5 at the start. Read the CPU times, because the wall times include waiting for a core.
 
 ```
 Streamed: the input comes in pieces of 1 MiB, and no engine knows its size
 
 CPU time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          487 (to 563)    669 (to 836)    417 (to 484)
-Build          33.0 (to 37.4)  44.0 (to 118)   44.0 (to 87.4)
-Lane order     27.7 (to 32.0)  31.5 (to 63.0)  33.8 (to 215)
-Whole load     551 (to 628)    745 (to 913)    544 (to 712)
-First load     628             901             587
-rows(0, 2000)  1.52 (to 1.97)  2.67 (to 6.91)  none
+Parse          404 (to 459)    576 (to 664)    386 (to 455)
+Build          30.9 (to 33.2)  41.8 (to 107)   46.0 (to 85.9)
+Lane order     26.1 (to 28.6)  31.1 (to 59.1)  35.0 (to 206)
+Whole load     461 (to 518)    653 (to 830)    500 (to 677)
+First load     501             830             529
+rows(0, 2000)  1.51 (to 1.66)  2.60 (to 4.75)  none
 Too close to compare, because the ranges overlap:
+  Parse: Native Blood and TypeScript
   Build: WebAssembly and TypeScript
-  Lane order: Native Blood and WebAssembly, WebAssembly and TypeScript
-  Whole load: Native Blood and TypeScript
+  Lane order: WebAssembly and TypeScript
+  Whole load: Native Blood and TypeScript, WebAssembly and TypeScript
 ```
 
-- All 3 engines give the same lanes on the 1,531,081 commits.
-- Native Blood and TypeScript are level: 0.55 s and 0.54 s of CPU time for a streamed load.
-- WebAssembly is slower than both, at 0.75 s.
-- Packing 2,000 rows takes about 3 ms in WebAssembly.
+All 3 engines give the same lanes on the 1,531,081 commits. These are the CPU times of a whole load:
 
-An earlier run on the same busy machine gave 0.41 s, 0.40 s and 0.57 s for the same 3 loads.
+- **Streamed:** native Blood took 0.46 to 0.52 s, WebAssembly 0.65 to 0.83 s and TypeScript 0.50 to 0.68 s. Native Blood and TypeScript are too close to compare, and so are WebAssembly and TypeScript. WebAssembly was slower than native Blood in every load.
+- **In one piece:** native Blood took 0.47 to 0.51 s, WebAssembly 0.65 to 1.38 s and TypeScript 0.43 to 0.71 s. The same pairs are too close to compare, and WebAssembly was again slower than native Blood in every load.
+
+Packing 2,000 rows in WebAssembly took 2.6 ms of CPU time at best, and 9.5 ms at worst.
+
+A second run right after this one had the same pairs too close to compare for a whole load. Its best streamed loads took 0.50 s in native Blood, 0.64 s in WebAssembly and 0.49 s in TypeScript.
 
 <details>
 <summary>The full output of the run</summary>
@@ -270,81 +342,82 @@ Memory         32 GiB
 System         Darwin 27.2.0 arm64
 Versions       Node 26.15.1, Bun 1.4.5, Blood 0.0.24
 Builds         Native Blood --release, WebAssembly --opt 2
-Repository     4477b086b0ad95fbcaa4a6d5cede9b320a05185a
-Load average   372.5 over the last minute, at the start
+Repository     7cc75b6667c8c7b055d5902328f478255e2fe791
+Load average   199.5 over the last minute, at the start
 
-The load average was 372.5 on 12 cores, so each process often waited for a core. Read the CPU times, not the wall times.
+The load average was 199.5 on 12 cores, so each process often waited for a core. Read the CPU times, not the wall times.
 
 Streamed: the input comes in pieces of 1 MiB, and no engine knows its size
 
 CPU time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          487 (to 563)    669 (to 836)    417 (to 484)
-Build          33.0 (to 37.4)  44.0 (to 118)   44.0 (to 87.4)
-Lane order     27.7 (to 32.0)  31.5 (to 63.0)  33.8 (to 215)
-Whole load     551 (to 628)    745 (to 913)    544 (to 712)
-First load     628             901             587
-rows(0, 2000)  1.52 (to 1.97)  2.67 (to 6.91)  none
+Parse          404 (to 459)    576 (to 664)    386 (to 455)
+Build          30.9 (to 33.2)  41.8 (to 107)   46.0 (to 85.9)
+Lane order     26.1 (to 28.6)  31.1 (to 59.1)  35.0 (to 206)
+Whole load     461 (to 518)    653 (to 830)    500 (to 677)
+First load     501             830             529
+rows(0, 2000)  1.51 (to 1.66)  2.60 (to 4.75)  none
 Too close to compare, because the ranges overlap:
+  Parse: Native Blood and TypeScript
   Build: WebAssembly and TypeScript
-  Lane order: Native Blood and WebAssembly, WebAssembly and TypeScript
-  Whole load: Native Blood and TypeScript
+  Lane order: WebAssembly and TypeScript
+  Whole load: Native Blood and TypeScript, WebAssembly and TypeScript
 
 Wall time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          753 (to 997)    1093 (to 3284)  481 (to 842)
-Build          38.2 (to 255)   53.2 (to 241)   40.4 (to 191)
-Lane order     28.4 (to 58.3)  59.5 (to 94.6)  30.7 (to 550)
-Whole load     835 (to 1282)   1241 (to 3443)  676 (to 1153)
-First load     1282            1621            676
-rows(0, 2000)  1.52 (to 4.56)  2.67 (to 52.1)  none
+Parse          406 (to 636)    632 (to 975)    397 (to 842)
+Build          30.9 (to 36.8)  43.4 (to 111)   40.2 (to 95.0)
+Lane order     26.5 (to 64.7)  31.2 (to 106)   30.4 (to 361)
+Whole load     464 (to 716)    715 (to 1192)   475 (to 1022)
+First load     511             1192            475
+rows(0, 2000)  1.51 (to 2.30)  2.60 (to 2.85)  none
 Too close to compare, because the ranges overlap:
-  Parse: Native Blood and TypeScript
-  Build: all three
-  Lane order: Native Blood and TypeScript, WebAssembly and TypeScript
-  Whole load: Native Blood and WebAssembly, Native Blood and TypeScript
-  rows(0, 2000): Native Blood and WebAssembly
+  Parse: all three
+  Build: WebAssembly and TypeScript
+  Lane order: all three
+  Whole load: all three
 
 One piece: the whole input at once, so each engine makes its room first
 
 CPU time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          423 (to 467)    554 (to 1333)   337 (to 433)
-Build          31.3 (to 39.1)  41.9 (to 108)   29.5 (to 77.4)
-Lane order     27.9 (to 31.2)  31.6 (to 56.3)  27.9 (to 202)
-Whole load     484 (to 534)    630 (to 1497)   397 (to 673)
-First load     522             1497            541
-rows(0, 2000)  1.52 (to 1.59)  2.60 (to 9.34)  none
+Parse          407 (to 444)    576 (to 1214)   348 (to 430)
+Build          31.1 (to 34.4)  44.6 (to 101)   48.9 (to 75.1)
+Lane order     26.3 (to 31.0)  31.6 (to 64.9)  31.1 (to 200)
+Whole load     465 (to 507)    652 (to 1380)   428 (to 705)
+First load     507             1380            480
+rows(0, 2000)  1.51 (to 1.67)  2.61 (to 9.45)  none
 Too close to compare, because the ranges overlap:
   Parse: Native Blood and TypeScript
-  Build: Native Blood and TypeScript, WebAssembly and TypeScript
-  Lane order: Native Blood and TypeScript, WebAssembly and TypeScript
+  Build: WebAssembly and TypeScript
+  Lane order: WebAssembly and TypeScript
   Whole load: Native Blood and TypeScript, WebAssembly and TypeScript
 
 Wall time in milliseconds: the best of 5 loads, and the range
                Native Blood    WebAssembly     TypeScript
-Parse          542 (to 742)    629 (to 2275)   461 (to 622)
-Build          31.3 (to 53.7)  44.3 (to 162)   31.2 (to 81.8)
-Lane order     30.4 (to 59.6)  34.8 (to 99.4)  27.9 (to 275)
-Whole load     609 (to 820)    723 (to 2493)   521 (to 979)
-First load     792             2493            653
-rows(0, 2000)  1.53 (to 1.59)  2.60 (to 4.03)  none
+Parse          454 (to 738)    684 (to 1689)   361 (to 758)
+Build          32.3 (to 49.1)  46.0 (to 159)   52.4 (to 105)
+Lane order     26.5 (to 41.0)  31.6 (to 65.0)  30.6 (to 242)
+Whole load     519 (to 805)    798 (to 1913)   470 (to 1106)
+First load     680             1913            481
+rows(0, 2000)  1.51 (to 14.3)  2.61 (to 22.2)  none
 Too close to compare, because the ranges overlap:
-  Parse: Native Blood and WebAssembly, Native Blood and TypeScript
-  Build: all three
+  Parse: all three
+  Build: Native Blood and WebAssembly, WebAssembly and TypeScript
   Lane order: all three
   Whole load: all three
+  rows(0, 2000): Native Blood and WebAssembly
 
 Peak memory of one process, in MB
                      Native Blood  WebAssembly  TypeScript
-One load, streamed   312           370          426
-One load, one piece  281           477          364
-The input alone      149           226          223
+One load, streamed   314           370          433
+One load, one piece  281           477          362
+The input alone      149           223          223
 The memory of graph.wasm itself grew to: 167 MB streamed, 384 MB one piece.
 
 Cold start of graph.wasm in milliseconds, the best of 5 new processes, and the range
-CPU time   compile 4.91 (to 9.23), start 5.55 (to 12.6)
-Wall time  compile 0.32 (to 0.62), start 5.14 (to 8.61)
+CPU time   compile 2.93 (to 9.10), start 5.18 (to 11.7)
+Wall time  compile 0.27 (to 0.52), start 4.54 (to 9.32)
 
 What the numbers include
 Compare the engines inside one mode only. The two modes give them different work.
@@ -356,7 +429,12 @@ Compare the engines inside one mode only. The two modes give them different work
                  grows. Native Blood and WebAssembly size the hash table the same way. TypeScript sizes it for lines of
                  the usual length, and builds a bigger one when that was too small. WebAssembly copies the whole input
                  into its memory first, and the other two read it in place.
+  Order          Always Native Blood, then WebAssembly, then TypeScript. Each one makes all its loads of a mode in
+                 one process before the next one starts, so other work on the machine can slow one of them more than
+                 the others.
   Parse          From the bytes in memory to numbered commits and parents: the hex hashes, the hash table, the times.
+                 All three also make the empty graph here. For WebAssembly that is a new instance and its memory, and
+                 graph.wasm is already compiled.
   Build          Repeated parents, missing parents and the sorted list of edges.
   Lane order     The branch tips and the lane number of each commit. The two engines also sort the tips and pick a
                  colour for each one, and TypeScript does neither. No engine gets branch names.
@@ -391,11 +469,13 @@ Do not raise them for a faster or smaller build with the same results, or for a 
 
 ## What is not tested
 
-Everything here ran on macOS on Apple silicon only. The command and a small program ran from the installed package on Node 22.21.1, 24.22.3, 26.13.0 and 26.15.1. The test suite ran on Node 26.15.1 and Bun 1.4.5.
+Everything here ran on macOS on Apple silicon only. The WebAssembly file was built with Homebrew Clang 23.1.8 and with Apple clang 21.0.0, and both gave the same bytes. The command and a small program ran from the installed package on Node 22.21.1, 24.22.3, 26.13.0 and 26.15.1. The test suite ran on Node 26.15.1 and Bun 1.4.5.
 
 These have not run:
 
 - Linux, Windows and Intel Macs. A workflow for Linux x64 is in `.github/workflows/ci.yml`, and it has not run.
+- The install commands under [Get the tools](#get-the-tools). They come from the documentation of each tool and from that workflow. The tools were on the test machine already.
+- An Apple clang older than 21, and a Bun other than 1.4.5
 - Node 20
 - A browser, which includes Firefox, Safari and VS Code for the Web
 - A graph that needs more than 2 GiB of memory
