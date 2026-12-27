@@ -54,7 +54,12 @@ Compare the engines inside one mode only. The two modes give them different work
                  grows. Native Blood and WebAssembly size the hash table the same way. TypeScript sizes it for lines of
                  the usual length, and builds a bigger one when that was too small. WebAssembly copies the whole input
                  into its memory first, and the other two read it in place.
+  Order          Always ${ENGINES.map((engine) => LABELS[engine]).join(', then ')}. Each one makes all its loads of a mode in
+                 one process before the next one starts, so other work on the machine can slow one of them more than
+                 the others.
   Parse          From the bytes in memory to numbered commits and parents: the hex hashes, the hash table, the times.
+                 All three also make the empty graph here. For WebAssembly that is a new instance and its memory, and
+                 graph.wasm is already compiled.
   Build          Repeated parents, missing parents and the sorted list of edges.
   Lane order     The branch tips and the lane number of each commit. The two engines also sort the tips and pick a
                  colour for each one, and TypeScript does neither. No engine gets branch names.

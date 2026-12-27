@@ -83,8 +83,8 @@ export function loadWasm(bytes: Uint8Array, seed: number, pieceBytes: number): L
     return result
   }
   try {
-    const loader = Graph.begin(0, options)
     const started = now()
+    const loader = Graph.begin(0, options)
     if (pieceBytes === 0) loader.push(bytes)
     else for (const piece of piecesOf(bytes, pieceBytes)) loader.push(piece)
     const parsed = now()

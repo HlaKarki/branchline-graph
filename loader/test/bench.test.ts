@@ -57,6 +57,10 @@ test('measures a made-up history, and the three engines agree', async () => {
     expect(numbers).toContain(name)
     expect(notes).toContain(`  ${name}  `)
   }
+  expect(notes).toContain('  Order  ')
+  const measuring = [...err.matchAll(/^Measuring (.+), (?:streamed|one piece)\.$/gm)].map(([, engine]) => engine)
+  expect(measuring).toEqual([...measuring.slice(0, 3), ...measuring.slice(0, 3)])
+  expect(notes).toContain(measuring.slice(0, 3).join(', then '))
   // Each stage has a CPU time and a wall time in each of the 2 modes.
   const [, streamed = '', whole = ''] = numbers.split(/^(?:Streamed|One piece): /m)
   for (const mode of [streamed, whole]) {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import type { WasmArray } from '../loader/dist/array.js'
 import { EDGE_NOT_LOADED } from '../loader/dist/core.js'
 import { Engine } from '../loader/dist/engine.js'
-import { EngineError } from '../loader/dist/index.js'
+import { EngineError, Graph } from '../loader/dist/index.js'
 import { makeHistory } from '../loader/test/history.ts'
 import { BadRecord, buildEdges, findHeads, orderLanes, parse, type Edges } from './baseline.ts'
 import { loadBaseline, loadWasm, parsePieces } from './loads.ts'
@@ -145,6 +145,20 @@ test('the engine parses a whole input in one call, and a streamed one piece by p
     expect(countParses(MODES.streamed)).toBe(Math.ceil(bytes.length / MODES.streamed) + 1)
   } finally {
     call.mockRestore()
+  }
+}, LIMIT_MS)
+
+test('the time of a load includes making the empty graph, as it does in the other two engines', () => {
+  const pauseMs = 50
+  const { begin } = Graph
+  const slow = spyOn(Graph, 'begin').mockImplementation((...args) => {
+    Bun.sleepSync(pauseMs)
+    return begin.apply(Graph, args)
+  })
+  try {
+    expect(loadWasm(bytesOf(`${'a'.repeat(HASH_DIGITS)} 1\n`), SEED, 0).parse.wallNs).toBeGreaterThanOrEqual(pauseMs * 1e6)
+  } finally {
+    slow.mockRestore()
   }
 }, LIMIT_MS)
 
