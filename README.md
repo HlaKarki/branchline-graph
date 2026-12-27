@@ -1,6 +1,6 @@
 # Branchline graph
 
-Branchline graph turns the commit records of `git log` into the rows of a commit graph: where each dot goes, where each line goes, and the colour of both. Give it your branches and tags too, and it orders and colours the lanes like the Git log in JetBrains IDEs. On the 83,404 commits of Git's own history, with its branch and tags, the rows are identical to those of JetBrains' compiled code. [How close it is to JetBrains](#how-close-it-is-to-jetbrains) has the limits of that check and the known differences. The engine is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. You can draw the rows in your own program, or print them with the `branchline-graph` command.
+Branchline graph turns the commit records of `git log` into the rows of a commit graph: where each dot goes, where each line goes, and the colour of both. Give it your branches and tags too, and it orders and colours the lanes like the Git log in JetBrains IDEs. With refs, its rows are identical to those of JetBrains' compiled code on the 83,404 commits of Git's own history, which has 1 branch tip, and on an older part of that history set up with 519 branch tips. [How close it is to JetBrains](#how-close-it-is-to-jetbrains) has the limits of that check and the known differences. The engine is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. You can draw the rows in your own program, or print them with the `branchline-graph` command.
 
 ```
 ●  fbe8d30 (tag: v2.48.0)
@@ -152,7 +152,7 @@ A `Row` has these fields:
 | Field | Meaning |
 | --- | --- |
 | `commit` | The number of the commit, for `graph.hashOf` |
-| `head` | The row of the branch tip whose lane the commit is in |
+| `head` | The row of a [branch tip](#how-close-it-is-to-jetbrains): the first one, in the order of the lanes, that this commit can be reached from. The commit can be in another lane than that tip, with another colour |
 | `dot` | `column`, `color` and `highlighted` of the commit's dot |
 | `lines` | An array of `Line`: the parts of lines in this row. A line from one row to the next has a part in both rows |
 
@@ -191,21 +191,25 @@ A call that fails throws an `EngineError` with one of these codes:
 
 ## How close it is to JetBrains
 
-The match needs the refs. A branch tip is a commit with a branch, or one with no child in the input. The names of its branches and tags decide which tip gets the first lane, and what colour that lane has. Without refs you still get a graph, but its lanes can be in another order: in one small test history, a commit moves from column 0 to column 1.
+The match needs the refs. A branch tip is a commit with a branch, or one with no child in the input. The names of its branches and tags decide which tip gets the first lane, and what colour that lane has. Without refs you still get a graph, but its lanes can be in another order and in other colours: in one small test history, a commit moves from column 0 to column 1.
 
 The rows were compared with those of the compiled graph code in WebStorm 2026.3.0.1: the columns, the lines, the arrows and the colour numbers. All of these were identical:
 
-| History | Rows | Refs |
-| --- | --- | --- |
-| Git | 83,404 | 1 branch and 1,021 tags |
-| 2 test histories in `loader/test/golden` | 13 and 268 | Branches and tags |
-| The Linux kernel | 1,531,081 | None |
+| History | Rows | Branch tips | Refs |
+| --- | --- | --- | --- |
+| Git | 83,404 | 1 | 1 branch and 1,021 tags |
+| Git without its newest 5,000 commits | 78,404 | 519 | 494 branches and 494 tags |
+| `small` in `loader/test/golden` | 13 | 6 | 7 branches and 1 tag |
+| `long` in `loader/test/golden` | 268 | 6 | 6 branches and 5 tags |
+| The Linux kernel | 1,531,081 | 1 | None |
 
-The check has 2 limits. It ran with long lines cut, as a new view has them. And the order of the refs did not come from compiled code: a few lines written for the check, after the JetBrains source, sorted the names and turned them into colour numbers.
+Git and the Linux kernel show that the rows of a long real history match. With 1 tip each, they do not test the order of the tips. The shortened Git history tests that order and the colours that come from it. Its commits are real, but its branches are not: half of the tags were renamed to branches for the check. Its refs change the columns in 29,799 of the 78,404 rows.
+
+The check has 2 more limits. It ran with long lines cut, as a new view has them. And the order of the refs did not come from compiled code: a few lines written for the check, after the JetBrains source, sorted the names and turned them into colour numbers.
 
 These are the known differences:
 
-**Branch tips with no ref.** JetBrains orders them by an internal number that is not in the input, and this engine orders them by row. If you pass no refs, or a commit with no child has no branch or tag, those lanes can be in another order than in the IDE.
+**Branch tips with no ref.** JetBrains orders them by an internal number that is not in the input, and this engine orders them by row. If you pass no refs, or a commit with no child has no branch or tag, the lanes can be in another order than in the IDE, and in other colours, because a side lane gets its colour from its place in that order.
 
 **Two parents that are both outside the input.** JetBrains can keep the 2 lines to them in another order. The lines look the same, so you see no difference.
 

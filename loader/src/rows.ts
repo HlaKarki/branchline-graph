@@ -19,7 +19,7 @@ export interface Line {
 
 export interface Row {
   commit: number
-  /** The row of the head whose lane this commit is in. */
+  /** The row of a branch tip: the first one, in the order of the lanes, that this commit can be reached from. */
   head: number
   dot: Dot
   lines: Line[]
