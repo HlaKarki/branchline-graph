@@ -298,7 +298,7 @@ The table is from commit `555405a`, on an Apple M2 Max with 12 cores. The comman
 node bench/run.ts --head a79543c10b2022bbe6bc557a4c2f945f3b959e9e
 ```
 
-The machine had other work: the load average was 5.9 at the start. Read the CPU times, because the wall times include waiting for a core.
+The machine was not idle: the load average was 5.9 at the start. Read the CPU times, because the wall times include waiting for a core.
 
 ```
 Streamed: the input comes in pieces of 1 MiB, and no engine knows its size
@@ -325,7 +325,7 @@ All 3 engines give the same lanes on the 1,531,081 commits. The package has the 
 
 Packing 2,000 rows in WebAssembly took 2.5 ms of CPU time at best, and 5.0 ms at worst.
 
-A second run right after this one had the same pairs too close to compare for a whole load. Its best streamed loads took 0.30 s in native Blood, 0.40 s in WebAssembly and 0.45 s in TypeScript. The two runs disagree about the lane order of a streamed load: in the second one, all 3 engines were too close to compare.
+A second run right after this one had the same pairs too close to compare for the CPU time of a whole load. Its best streamed loads took 0.30 s in native Blood, 0.40 s in WebAssembly and 0.45 s in TypeScript. The CPU times of the two runs disagree only about the lane order of a streamed load: in the second one, all 3 engines were too close to compare.
 
 <details>
 <summary>The full output of the run</summary>
