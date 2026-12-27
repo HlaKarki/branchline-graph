@@ -344,11 +344,7 @@ priv fn parse_time(text: [u8]) -> Option<i64> {
 }
 
 priv fn find_line_end(bytes: [u8], from: u64) -> u64 {
-    let at = from
-    while at < bytes.len() && bytes[at] != '\n' {
-        at += 1
-    }
-    at
+    bytes.find_byte(from, bytes.len(), '\n')
 }
 
 priv fn trim_line(bytes: [u8], from: u64, line_end: u64) -> u64 {
@@ -360,11 +356,7 @@ priv fn trim_line(bytes: [u8], from: u64, line_end: u64) -> u64 {
 }
 
 priv fn field_end(line: [u8], from: u64) -> u64 {
-    let at = from
-    while at < line.len() && line[at] != ' ' {
-        at += 1
-    }
-    at
+    line.find_byte(from, line.len(), ' ')
 }
 
 priv fn skip_spaces(line: [u8], from: u64) -> u64 {

@@ -151,6 +151,24 @@ test "parse_chunk ignores extra spaces, carriage returns and empty lines" {
     assert log.parents[..2] == [1, 2]
 }
 
+// The search reads blocks of up to 32 bytes, so the end has to be found at each place in several of them.
+test "find_line_end and field_end find the first end from any start" {
+    for len in 0..150 {
+        for end in 0..=len {
+            let lines: [u8; 150] = ['x'; 150]
+            let fields: [u8; 150] = ['x'; 150]
+            for i in end..150 {
+                lines[i] = '\n'
+                fields[i] = ' '
+            }
+            for from in 0..=end {
+                assert find_line_end(lines[..len], from) == end
+                assert field_end(fields[..len], from) == end
+            }
+        }
+    }
+}
+
 test "parse_chunk rejects a malformed hash" {
     assert_bad_line("${A[1..]} 1\n", 1)
     assert_bad_line("${A}a 1\n", 1)
