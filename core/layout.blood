@@ -4,6 +4,7 @@ namespace core
 priv const EDGE_DOTTED: u8 = 1
 priv const EDGE_ARROW_DOWN: u8 = 4
 
+/// Fills `heads` with the rows that have no child, in order. When `heads` is too small, it holds the first ones.
 pub fn find_heads(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8], mut heads: [u32]) -> i64 {
     let code = check_edges(n, edge_start, edge_node, edge_kind)
     if code < 0 {
