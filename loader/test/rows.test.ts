@@ -1,7 +1,9 @@
-import { expect, test } from 'bun:test'
+import { expect, setDefaultTimeout, test } from 'bun:test'
 import { HIDDEN_LIMITS, NONE } from '../src/core.js'
 import { Graph, unpackRows } from '../src/index.js'
-import { CoreDriver, bytesOf, wasm, widen } from './support.js'
+import { CoreDriver, TIME_LIMIT, bytesOf, wasm, widen } from './support.js'
+
+setDefaultTimeout(TIME_LIMIT)
 
 test('unpackRows gives each commit of a history its dot and its lines', () => {
   const loader = Graph.begin(0, { wasm })

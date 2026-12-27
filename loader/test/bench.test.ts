@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LIMIT, TIME_LIMIT } from './support.js'
 
@@ -32,6 +32,15 @@ async function run(cmd: string[], extra: Record<string, string> = {}) {
   const child = Bun.spawn(cmd, { ...LIMIT, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { ...env, ...extra } })
   const [out, err] = await Promise.all([child.stdout, child.stderr].map((stream) => new Response(stream).text()))
   return { code: await child.exited, out: out!, err: err! }
+}
+
+/** A PATH where `name` is a program that sleeps for longer than the test waits. */
+async function pathWithSlow(name: string): Promise<string> {
+  const bin = join(folder, `slow-${name}`)
+  await mkdir(bin)
+  await writeFile(join(bin, name), '#!/bin/sh\nexec sleep 50\n')
+  await chmod(join(bin, name), 0o755)
+  return bin + delimiter + process.env['PATH']
 }
 
 const bench = (...args: string[]) => run(['node', script, '--cache', join(folder, 'cache'), ...INNER_LIMIT, ...args])
@@ -100,13 +109,9 @@ test('a pipe that closes early is no mistake', async () => {
 })
 
 test('a clone that takes too long stops with one line and leaves nothing', async () => {
-  const bin = join(folder, 'bin')
-  await mkdir(bin)
-  await writeFile(join(bin, 'git'), '#!/bin/sh\nexec sleep 50\n')
-  await chmod(join(bin, 'git'), 0o755)
   const cache = join(folder, 'clone')
   const command = ['node', script, '--cache', cache, '--clone-timeout', '1', ...INNER_LIMIT]
-  const { code, out, err } = await run(command, { PATH: `${bin}:${process.env['PATH']}` })
+  const { code, out, err } = await run(command, { PATH: await pathWithSlow('git') })
   expect({ code, out }).toEqual({ code: 1, out: '' })
   expect(err).toBe(
     'Cloning the commits of the Linux kernel, about 900 MB.\n' +
@@ -134,7 +139,9 @@ test.each([
 
 test('a run that takes too long stops with one line', async () => {
   const cache = ['--cache', join(folder, 'cache')]
-  const { code, out, err } = await run(['node', script, ...cache, '--commits', '300000', '--timeout', '1'])
+  // The benchmark asks for the version of Blood first, so the time is over before it measures on any machine.
+  const slow = { PATH: await pathWithSlow('blood') }
+  const { code, out, err } = await run(['node', script, ...cache, '--commits', '5', '--timeout', '1'], slow)
   expect({ code, out }).toEqual({ code: 1, out: '' })
   expect(err.trimEnd().split('\n').at(-1)).toBe('The benchmark took more than 1 second. Give it longer with --timeout <seconds>.')
 })

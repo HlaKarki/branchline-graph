@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { WasmArray } from '../src/array.js'
 import { ABI_VERSION, Engine } from '../src/engine.js'
 import { EngineError } from '../src/errors.js'
-import { errorOf } from './support.js'
+import { TIME_LIMIT, errorOf } from './support.js'
+
+setDefaultTimeout(TIME_LIMIT)
 
 const MIB = 1024 ** 2
 const GIB = 1024 ** 3

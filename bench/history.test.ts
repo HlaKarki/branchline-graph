@@ -76,9 +76,10 @@ test('a run removes what a stopped run left half written, and nothing else', asy
   await mkdir(join(cache, `linux.git.${ended}.partial`, 'objects'), { recursive: true })
   expect(openCache(cache)).toBe(cache)
   expect((await readdir(cache)).sort()).toEqual(kept.sort())
-})
+}, LIMIT_MS)
 
-test('a leftover that cannot be removed stays, and the rest is still removed', async () => {
+// Root can remove a file from a folder that nobody may write to.
+test.skipIf(process.getuid?.() === 0)('a leftover that cannot be removed stays, and the rest is still removed', async () => {
   const ended = Bun.spawnSync(['true'], { timeout: LIMIT_MS }).pid
   const [first, locked, last] = ['linux.git', 'made-up-5.log', 'made-up-6.log'].map((name) => `${name}.${ended}.partial`) as [string, string, string]
   await mkdir(join(cache, locked))
@@ -93,4 +94,4 @@ test('a leftover that cannot be removed stays, and the rest is still removed', a
     said.mockRestore()
     await chmod(join(cache, locked), 0o700)
   }
-})
+}, LIMIT_MS)

@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { runInNewContext } from 'node:vm'
 import { Graph, GraphLoader, View, colorOf, unpackRows } from '../src/index.js'
-import { bytesOf, errorOf, wasm } from './support.js'
+import { TIME_LIMIT, bytesOf, errorOf, wasm } from './support.js'
+
+setDefaultTimeout(TIME_LIMIT)
 
 const HASHES = ['a'.repeat(40), 'b'.repeat(40)] as const
 const LOG = `${HASHES[0]} 2 ${HASHES[1]}\n${HASHES[1]} 1\n`

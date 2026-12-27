@@ -1,7 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { WasmArray } from '../src/array.js'
 import { Engine } from '../src/engine.js'
-import { errorOf, wasm } from './support.js'
+import { TIME_LIMIT, errorOf, wasm } from './support.js'
+
+setDefaultTimeout(TIME_LIMIT)
 
 function bytesOn(engine: Engine, ...values: number[]): WasmArray<Uint8Array> {
   const array = new WasmArray(engine, Uint8Array, values.length)

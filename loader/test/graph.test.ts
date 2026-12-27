@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, spyOn, test } from 'bun:test'
 import type { WasmArray } from '../src/array.js'
 import {
   EDGE_NOT_LOADED,
@@ -18,7 +18,9 @@ import {
 import { Engine } from '../src/engine.js'
 import { Graph, unpackRows, type View } from '../src/index.js'
 import { recommendedWidth } from '../src/width.js'
-import { CoreDriver, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
+import { CoreDriver, TIME_LIMIT, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
+
+setDefaultTimeout(TIME_LIMIT)
 
 // Row 0 merges rows 1 and 2, and both of them start from row 3.
 const MERGE = widen('a 6 b c\nb 5 d\nc 4 d\nd 3 e\ne 2 f\nf 1\n')
