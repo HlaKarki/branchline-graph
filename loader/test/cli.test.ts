@@ -41,8 +41,9 @@ async function run(cmd: string[], stdin: Input, extra: Record<string, string> = 
 async function runInTerminal(line: string, args: string[], extra: Record<string, string> = {}): Promise<Result> {
   let out = ''
   const decoder = new TextDecoder()
+  // Node reads the colour depth from many variables, so the terminal that runs the tests passes on none of them.
   const child = Bun.spawn(['sh', '-c', line, 'sh', ...args], {
-    env: { ...env, TERM: 'xterm-256color', ...extra },
+    env: { PATH: process.env.PATH, TERM: 'xterm-256color', COLORTERM: 'truecolor', ...extra },
     ...LIMIT,
     terminal: { cols: 80, rows: 24, data: (_, data) => void (out += decoder.decode(data, { stream: true })) },
   })
@@ -148,6 +149,22 @@ describe('--color', () => {
     expect(out.replaceAll(escapes, '')).toBe(plain)
   })
 
+  test('auto uses the colours that the terminal has', async () => {
+    const plain = await textOf('small')
+    const deep = (await runInTerminal(draw, args, extra)).out
+    expect(deep).toContain('\x1b[38;2;')
+    expect(deep).not.toContain('\x1b[38;5;')
+    const indexed = (await runInTerminal(draw, args, { ...extra, COLORTERM: '' })).out
+    expect(indexed).toContain('\x1b[38;5;')
+    expect(indexed).not.toContain('\x1b[38;2;')
+    expect(indexed.replaceAll(escapes, '')).toBe(plain)
+    expect((await runInTerminal(draw, args, { ...extra, COLORTERM: '', TERM: 'xterm' })).out).toBe(plain)
+  })
+
+  test('auto does not lose colours to FORCE_COLOR=1', async () => {
+    expect((await runInTerminal(draw, args, { ...extra, FORCE_COLOR: '1' })).out).toContain('\x1b[38;2;')
+  })
+
   test('auto is plain in a terminal with NO_COLOR, and an empty NO_COLOR does not count', async () => {
     const plain = await textOf('small')
     expect((await runInTerminal(draw, args, { ...extra, NO_COLOR: '1' })).out).toBe(plain)
@@ -186,6 +203,11 @@ describe('a mistake prints one line and no stack trace', () => {
   for (const [name, cmd] of [['Node', node], ['native', native]] as const) {
     test(`with no pipe, from the ${name} command`, async () => {
       expect(await runInTerminal('exec "$@"', [...cmd, 'draw'])).toMatchObject({ code: 2, out: noInput })
+    })
+
+    test(`for a folder as standard input, from the ${name} command`, async () => {
+      const result = await run(['sh', '-c', 'exec "$@" < /', 'sh', ...cmd, 'draw'], 'ignore')
+      expect(result).toEqual({ code: 1, out: '', err: 'Cannot read standard input, because it is a folder\n' })
     })
 
     test(`for the plain output of git log, from the ${name} command`, async () => {

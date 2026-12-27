@@ -1,8 +1,8 @@
 // Ported from JetBrains intellij-community, plugins/git4idea/backend/src/{log/GitRefManager.kt,history/GitLogUtil.java}, platform/vcs-log/impl/src/com/intellij/vcs/log/graph/HeadCommitsComparator.java and platform/util/base/src/com/intellij/openapi/util/text/NaturalComparator.java at e1b5653ac017b94f518479abd5c943349709fc6b.
 namespace core
 
-// A ref entry is `row, rank, name offset, name length, is branch`.
-priv const REF_INTS: u64 = 5
+/// A ref entry is `row, rank, name offset, name length, is branch`.
+pub const REF_INTS: u64 = 5
 priv const REF_RANK: u64 = 1
 priv const REF_OFFSET: u64 = 2
 priv const REF_LEN: u64 = 3

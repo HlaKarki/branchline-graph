@@ -24,6 +24,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Std
             if kind is .BrokenPipe {
                 return 0
             }
+            if kind is .IsDir {
+                std.sys.Stdio.eprintln("Cannot read standard input, because it is a folder")
+                return 1
+            }
             std.sys.Stdio.eprintln(kind.message())
             1
         }

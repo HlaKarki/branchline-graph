@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs'
+import { fstatSync, readFileSync } from 'node:fs'
 import { isatty } from 'node:tty'
 import { colorOf } from './color.js'
 import { Graph } from './graph.js'
+import { COLOR_MODES, colorBits, paletteIndex, type ColorBits, type ColorMode } from './terminal.js'
 import { CELL_INTS, textLines } from './text.js'
-
-const COLOR_MODES = ['auto', 'always', 'never'] as const
-type ColorMode = (typeof COLOR_MODES)[number]
 
 interface DrawOptions {
   refs: string | undefined
@@ -25,7 +23,7 @@ Draws the commit graph of a repository as text.
 
   --refs <file>                 Show branch and tag names, and colour the lanes by branch
   --max-count <n>               Print only the first n commits
-  --color auto|always|never     auto colours the lanes in a terminal, unless NO_COLOR is set
+  --color auto|always|never     auto colours a terminal with 256 colours or more, unless NO_COLOR is set
   --help                        Show this text
   --version                     Show the version
 
@@ -94,18 +92,20 @@ function parseColorMode(value: string): ColorMode {
 async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<void> {
   if (isatty(0)) throw usageError(NO_INPUT)
   const refs = refsPath === undefined ? new Uint8Array(0) : readRefs(refsPath)
+  // Node reads a folder as an empty stream.
+  if (fstatSync(0).isDirectory()) throw new CommandError('Cannot read standard input, because it is a folder', 1)
   const loader = Graph.begin()
   for await (const chunk of process.stdin) loader.push(chunk)
   const graph = loader.finish(refs)
 
   const labels = labelsOf(graph, refs)
-  const isColored = color === 'always' || (color === 'auto' && isatty(1) && !process.env.NO_COLOR)
+  const bits = colorBits(color, terminalDepth())
   const view = graph.view()
   const rows = Math.min(maxCount, view.rowCount)
   for (let start = 0; start < rows; start += BATCH_ROWS) {
     let text = ''
     for (const { commit, cells } of textLines(view.draw(start, Math.min(BATCH_ROWS, rows - start)))) {
-      text += isColored ? coloredText(cells) : plainText(cells)
+      text += bits === 0 ? plainText(cells) : coloredText(cells, bits)
       if (commit !== undefined) text += `  ${graph.hashOf(commit)!.slice(0, SHORT_HASH)}`
       const names = commit === undefined ? undefined : labels.get(commit)
       if (names) text += ` (${names.join(', ')})`
@@ -113,6 +113,12 @@ async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<v
     }
     await write(text)
   }
+}
+
+function terminalDepth(): number {
+  // FORCE_COLOR=1 would lower the depth to 16 colours, and Node 20 and 22 take an empty NO_COLOR as set.
+  const { NO_COLOR, FORCE_COLOR: _, ...env } = process.env
+  return process.stdout.isTTY && !NO_COLOR ? process.stdout.getColorDepth(env) : 1
 }
 
 function readRefs(path: string): Uint8Array {
@@ -143,14 +149,14 @@ function plainText(cells: Int32Array): string {
   return text
 }
 
-function coloredText(cells: Int32Array): string {
+function coloredText(cells: Int32Array, bits: Exclude<ColorBits, 0>): string {
   let text = ''
   let current = 0
   for (let at = 0; at < cells.length; at += CELL_INTS) {
     const glyph = String.fromCodePoint(cells[at]!)
     const color = cells[at + 1]!
     if (color !== current && glyph !== ' ') {
-      text += colorCode(color)
+      text += colorCode(color, bits)
       current = color
     }
     text += glyph
@@ -158,14 +164,15 @@ function coloredText(cells: Int32Array): string {
   return current === 0 ? text : text + DEFAULT_COLOR
 }
 
-const colorCodes = new Map<number, string>()
+const colorCodes = { 8: new Map<number, string>(), 24: new Map<number, string>() }
 
-function colorCode(color: number): string {
-  let code = colorCodes.get(color)
+function colorCode(color: number, bits: Exclude<ColorBits, 0>): string {
+  let code = colorCodes[bits].get(color)
   if (code === undefined) {
     const rgb = colorOf(color)
-    code = rgb === null ? DEFAULT_COLOR : `\x1b[38;2;${rgb.join(';')}m`
-    colorCodes.set(color, code)
+    if (rgb === null) code = DEFAULT_COLOR
+    else code = bits === 24 ? `\x1b[38;2;${rgb.join(';')}m` : `\x1b[38;5;${paletteIndex(rgb)}m`
+    colorCodes[bits].set(color, code)
   }
   return code
 }

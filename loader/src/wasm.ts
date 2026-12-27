@@ -4,15 +4,25 @@ let compiled: WebAssembly.Module | undefined
 
 /** Compiles the graph.wasm that ships with the package, once. Only Node, and what runs Node modules, can read it. */
 export function packagedWasm(): WebAssembly.Module {
-  compiled ??= new WebAssembly.Module(readPackagedWasm())
+  compiled ??= compileFile(new URL('../graph.wasm', import.meta.url))
   return compiled
 }
 
-function readPackagedWasm(): Uint8Array<ArrayBuffer> {
+export function compileFile(file: URL): WebAssembly.Module {
+  const bytes = readBytes(file)
+  try {
+    return new WebAssembly.Module(bytes)
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    throw new EngineError('EngineFailed', `Cannot start graph.wasm: ${reason}`, { cause })
+  }
+}
+
+function readBytes(file: URL): Uint8Array<ArrayBuffer> {
   try {
     // An import of node:fs would stop this package from loading in a browser.
     const { readFileSync } = process.getBuiltinModule('node:fs')
-    return new Uint8Array(readFileSync(new URL('../graph.wasm', import.meta.url)))
+    return new Uint8Array(readFileSync(file))
   } catch (cause) {
     const message = 'Cannot read graph.wasm here. Pass its bytes or its compiled module as the wasm option.'
     throw new EngineError('EngineFailed', message, { cause })

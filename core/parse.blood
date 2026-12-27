@@ -1,11 +1,12 @@
 namespace core
 
-priv const ST_LEN: u64 = 8
-priv const ST_COMMITS: u64 = 0
-priv const ST_HASHES: u64 = 1
-priv const ST_LINKS: u64 = 2
-priv const ST_LINES: u64 = 3
-priv const ST_HASH_BYTES: u64 = 4
+/// Places in `st`, the counters that every function of one graph shares. Start with `ST_LEN` zeros.
+pub const ST_LEN: u64 = 8
+pub const ST_COMMITS: u64 = 0
+pub const ST_HASHES: u64 = 1
+pub const ST_LINKS: u64 = 2
+pub const ST_LINES: u64 = 3
+pub const ST_HASH_BYTES: u64 = 4
 
 /// The last line counts as complete with or without a line end, so cut a chunk only after a line end.
 /// `seed` places the hashes in `table`, so every function that reads one table needs the same seed.

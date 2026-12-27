@@ -9,8 +9,7 @@ pub const CELL_INTS: u64 = 2
 priv const COLUMN_CELLS: u64 = 2
 priv const COLUMN_INTS: u64 = COLUMN_CELLS * CELL_INTS
 
-// A link is a line between two rows as `from, top, bottom, to, colour, dashed, net`.
-// It moves from column `from` to `top` on diagonals, along its net to `bottom`, and on diagonals to `to`.
+// A link is a line that goes on diagonals from column `from` to `top`, along its net to `bottom`, and on diagonals to `to`.
 priv const LINK_INTS: u64 = 7
 priv const LINK_TOP: u64 = 1
 priv const LINK_BOTTOM: u64 = 2
@@ -19,8 +18,7 @@ priv const LINK_COLOR: u64 = 4
 priv const LINK_DASHED: u64 = 5
 priv const LINK_NET: u64 = 6
 
-// The links of a net share a horizontal: those that leave one dot, those that reach one dot, or one that crosses others.
-// The nets run from top to bottom in the order of their numbers.
+// The links of a net share a horizontal, and the nets run from top to bottom in the order of their numbers.
 priv const NET_ABSENT: i32 = -1
 priv const NET_OUT: i32 = 0
 priv const NET_FIRST_CROSS: i32 = 1

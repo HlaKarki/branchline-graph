@@ -1,16 +1,10 @@
 namespace cli
 
-// The sizes here follow loader/src/graph.ts, which runs the same core functions on its own arrays.
+// 40 digits and the space or line end after them.
 priv const SHORTEST_HASH_FIELD: u64 = 41
+// 40 digits, a space, a name of 1 character and a line end.
 priv const SHORTEST_REF_LINE: u64 = 43
 priv const MAX_HASH_BYTES: u64 = 32
-priv const REF_INTS: u64 = 5
-priv const ST_LEN: u64 = 8
-priv const ST_COMMITS: u64 = 0
-priv const ST_HASHES: u64 = 1
-priv const ST_LINKS: u64 = 2
-priv const ST_LINES: u64 = 3
-priv const ST_HASH_BYTES: u64 = 4
 
 // JetBrains' limits for hidden long lines, from PrintElementGeneratorImpl.kt.
 priv const LONG_EDGE: u32 = 30
@@ -55,7 +49,7 @@ pub fn new_graph(seed: u64) -> Graph {
     Graph {
         seed
         commits: 0
-        st: Vec.filled(ST_LEN, 0)
+        st: Vec.filled(core.ST_LEN, 0)
         keys: Vec.new()
         table: Vec.new()
         node_of_hash: Vec.new()
@@ -94,14 +88,14 @@ priv fn count_of(result: i64, name: str) -> u64 fails { Failure } {
 /// Adds whole lines of `git log` output.
 pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
     let added = bytes.len() / SHORTEST_HASH_FIELD + 1
-    let hashes = g.st[ST_HASHES] + added
-    let width = if g.st[ST_HASH_BYTES] == 0 { MAX_HASH_BYTES } else { g.st[ST_HASH_BYTES] }
+    let hashes = g.st[core.ST_HASHES] + added
+    let width = if g.st[core.ST_HASH_BYTES] == 0 { MAX_HASH_BYTES } else { g.st[core.ST_HASH_BYTES] }
     grow(mut g.keys, hashes * width, 0)
     grow(mut g.node_of_hash, hashes, 0)
-    grow(mut g.hash_of_row, g.st[ST_COMMITS] + added, 0)
-    grow(mut g.time, g.st[ST_COMMITS] + added, 0)
-    grow(mut g.parent_start, g.st[ST_COMMITS] + added + 1, 0)
-    grow(mut g.parents, g.st[ST_LINKS] + added, 0)
+    grow(mut g.hash_of_row, g.st[core.ST_COMMITS] + added, 0)
+    grow(mut g.time, g.st[core.ST_COMMITS] + added, 0)
+    grow(mut g.parent_start, g.st[core.ST_COMMITS] + added + 1, 0)
+    grow(mut g.parents, g.st[core.ST_LINKS] + added, 0)
     let slots = std.num.max(g.table.len(), 1)
     while slots < 2 * hashes {
         slots *= 2
@@ -123,7 +117,7 @@ pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
         mut g.parents
     )
     if result == core.BAD_INPUT {
-        let line = g.st[ST_LINES]
+        let line = g.st[core.ST_LINES]
         let message = "Line $line is not a commit record. Expected: <hash> <commit time> <parent hashes>"
         fail Failure { message, exit_code: 1 }
     }
@@ -132,9 +126,9 @@ pub fn add_records(mut g: Graph, bytes: [u8]) fails { Failure } {
 
 /// Builds the lines and the lanes once all the records are in.
 pub fn build(mut g: Graph, refs: [u8]) fails { Failure } {
-    let n = g.st[ST_COMMITS]
+    let n = g.st[core.ST_COMMITS]
     g.commits = n
-    let not_loaded: Vec<u32> = Vec.filled(g.st[ST_HASHES] - n, 0)
+    let not_loaded: Vec<u32> = Vec.filled(g.st[core.ST_HASHES] - n, 0)
     grow(mut g.parent_start, n + 1, 0)
     let resolved = core.resolve_parents(
         mut g.st,
@@ -165,10 +159,10 @@ priv fn build_lanes(mut g: Graph, refs: [u8]) fails { Failure } {
     let heads: Vec<u32> = Vec.filled(n, 0)
     let found = core.find_heads(n, g.edge_start, g.edge_node, g.edge_kind, mut heads)
     let head_count = count_of(found, "find_heads")?
-    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / SHORTEST_REF_LINE * REF_INTS, 0)
+    let ref_entries: Vec<u32> = Vec.filled((refs.len() + 1) / SHORTEST_REF_LINE * core.REF_INTS, 0)
     let kept = core.parse_refs(refs, mut g.st, g.keys, g.seed, g.table, g.node_of_hash, mut ref_entries)
     if kept == core.BAD_INPUT {
-        let line = g.st[ST_LINES]
+        let line = g.st[core.ST_LINES]
         let message = "Line $line of the refs is not a ref. Expected: <hash> <full ref name>"
         fail Failure { message, exit_code: 1 }
     }

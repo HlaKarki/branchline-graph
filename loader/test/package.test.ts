@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { fileURLToPath } from 'node:url'
 import { Graph } from '../src/index.js'
-import { bytesOf } from './support.js'
+import { compileFile } from '../src/wasm.js'
+import { bytesOf, errorOf } from './support.js'
 
 const LOG = `${'a'.repeat(40)} 1\n`
 
@@ -14,6 +15,13 @@ test('begin with no options reads the graph.wasm beside the module', () => {
 test('begin takes the bytes of the wasm file', async () => {
   const wasm = await Bun.file(new URL('../graph.wasm', import.meta.url)).arrayBuffer()
   expect(Graph.begin(0, { wasm }).finish().commitCount).toBe(0)
+})
+
+test('a graph.wasm in the package that does not compile throws EngineFailed with the reason', () => {
+  const error = errorOf(() => compileFile(new URL('../package.json', import.meta.url)))
+  expect(error.code).toBe('EngineFailed')
+  expect(error.message).toStartWith('Cannot start graph.wasm: ')
+  expect(error.cause).toBeInstanceOf(WebAssembly.CompileError)
 })
 
 test('the package loads with no Node module, and then needs the wasm option', async () => {
