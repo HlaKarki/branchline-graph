@@ -6,7 +6,7 @@
   "author": "Hla Htun",
   "type": "module",
   "engines": {
-    "node": ">=20.16.0"
+    "node": "^20.16.0 || >=22.3.0"
   },
   "scripts": {
     "typecheck": "tsc --noEmit && tsc --noEmit -p test"

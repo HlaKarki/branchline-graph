@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { Engine } from '../src/engine.js'
+import { WasmArray } from '../src/array.js'
+import { ABI_VERSION, Engine } from '../src/engine.js'
 import { EngineError } from '../src/errors.js'
+import { errorOf } from './support.js'
 
 const MIB = 1024 ** 2
 const GIB = 1024 ** 3
@@ -22,16 +24,69 @@ function trap(engine: Engine): number {
   return engine.call('bg_fill', engine.alloc(64), pastEnd, 7)
 }
 
-describe('call', () => {
-  test('bg_abi returns 1', () => {
-    expect(Engine.create(wasm, GIB).call('bg_abi')).toBe(1)
-  })
+/** A module whose function `name` returns `value`, and whose constructor traps. */
+function moduleReturning(name: string, value: number): Uint8Array<ArrayBuffer> {
+  const exported = (text: string, index: number) => [text.length, ...new TextEncoder().encode(text), 0, index]
+  const exports = [2, ...exported(name, 0), ...exported('__wasm_call_ctors', 1)]
+  // prettier-ignore
+  return Uint8Array.of(
+    0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+    1, 8, 2, 0x60, 0, 1, 0x7f, 0x60, 0, 0,
+    3, 3, 2, 0, 1,
+    7, exports.length, ...exports,
+    10, 10, 2, 4, 0, 0x41, value, 0x0b, 3, 0, 0x00, 0x0b,
+  )
+}
 
-  test('create accepts the bytes of the wasm file', () => {
+describe('create', () => {
+  test('accepts the module and the bytes of the wasm file, which have the version of the loader', () => {
     const bytes = readFileSync(new URL('../graph.wasm', import.meta.url))
-    expect(Engine.create(bytes, GIB).call('bg_abi')).toBe(1)
+    for (const source of [wasm, bytes]) expect(Engine.create(source, GIB).call('bg_abi')).toBe(ABI_VERSION)
   })
 
+  test('refuses a file of another version before it calls anything else in it', () => {
+    const error = errorOf(() => Engine.create(moduleReturning('bg_abi', ABI_VERSION + 1), GIB))
+    expect(error.code).toBe('EngineFailed')
+    expect(error.message).toBe(
+      `This graph.wasm has version ${ABI_VERSION + 1}, and the loader needs version ${ABI_VERSION}. Use the file from the same package.`,
+    )
+  })
+
+  test('refuses a file with no version', () => {
+    const error = errorOf(() => Engine.create(moduleReturning('other', ABI_VERSION), GIB))
+    expect(error.code).toBe('EngineFailed')
+    expect(error.message).toBe(
+      `This graph.wasm has no version, and the loader needs version ${ABI_VERSION}. Use the file from the same package.`,
+    )
+  })
+})
+
+describe('an error code that means a mistake in the loader', () => {
+  test('from callOrFail throws EngineFailed and drops the engine', () => {
+    const engine = Engine.create(wasm, GIB)
+    const st = new WasmArray(engine, BigUint64Array, 8)
+    st.values.fill(0n)
+    const [keys, out] = [new WasmArray(engine, Uint8Array, 32), new WasmArray(engine, Uint8Array, 64)]
+    expect(engine.call('bg_write_hash', 5n, st, keys, out)).toBe(-4)
+    const error = errorOf(() => engine.callOrFail('bg_write_hash', 5n, st, keys, out))
+    expect(error).toMatchObject({ code: 'EngineFailed', message: 'The graph engine returned -4 from bg_write_hash.' })
+    expect(engine.isLive).toBe(false)
+  })
+
+  test('from callSized throws EngineFailed and drops the engine when no larger size is asked for', () => {
+    const engine = Engine.create(wasm, GIB)
+    const need = new WasmArray(engine, BigUint64Array, 2)
+    const [output, scratch] = [new WasmArray(engine, Int32Array, 8), new WasmArray(engine, Int32Array, 8)]
+    const empty = new WasmArray(engine, Uint32Array)
+    const args = [1n, empty, empty, empty, empty, 0n, 1n, 30, 1, 30, scratch, output, need]
+    expect(engine.call('bg_gen_rows', ...args)).toBe(-3)
+    const error = errorOf(() => engine.callSized('bg_gen_rows', { output, scratch, need }, ...args))
+    expect(error).toMatchObject({ code: 'EngineFailed', message: 'The graph engine returned -3 from bg_gen_rows.' })
+    expect(engine.isLive).toBe(false)
+  })
+})
+
+describe('call', () => {
   test('bg_fill fills an allocated array and nothing past it', () => {
     const engine = Engine.create(wasm, GIB)
     const ptr = engine.alloc(17 * 4)
@@ -62,7 +117,7 @@ describe('call', () => {
     const broken = Engine.create(wasm, GIB)
     const healthy = Engine.create(wasm, GIB)
     expect(codeOf(() => trap(broken))).toBe('EngineFailed')
-    expect(healthy.call('bg_abi')).toBe(1)
+    expect(healthy.call('bg_abi')).toBe(ABI_VERSION)
   })
 })
 
@@ -70,7 +125,7 @@ describe('alloc', () => {
   test('throws TooLarge when WebAssembly memory cannot hold the size', () => {
     const engine = Engine.create(wasm, 4 * GIB)
     expect(codeOf(() => engine.alloc(3 * GIB))).toBe('TooLarge')
-    expect(engine.call('bg_abi')).toBe(1)
+    expect(engine.call('bg_abi')).toBe(ABI_VERSION)
   })
 
   test('throws TooLarge past maxBytes without growing memory', () => {

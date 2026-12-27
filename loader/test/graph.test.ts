@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import type { WasmArray } from '../src/array.js'
 import { Engine } from '../src/engine.js'
 import { Graph, type View } from '../src/index.js'
 import { recommendedWidth } from '../src/width.js'
@@ -112,7 +113,7 @@ describe('a history of 6 commits with one merge', () => {
   })
 })
 
-test('a history with refs has the heads and colours that the core test worked out by hand', () => {
+test('a history with refs has the lanes, heads and colours that the core test worked out by hand', () => {
   const log = widen('a 9 c\nb 8 d\nc 7 d 1\nd 6 f\n1 5 e\ne 4 f\nf 3 9\n2 2\n')
   const refs = [
     'a HEAD',
@@ -123,7 +124,18 @@ test('a history with refs has the heads and colours that the core test worked ou
     '9 refs/heads/gone',
   ]
   const [topic, main, dev] = [714722566, 3343801, 99349]
-  const graph = load(log, refs.map((ref) => ref.replace(/^./, (letter) => hash(letter))).join('\n'))
+  const calls = spyOn(Engine.prototype, 'call')
+  let graph: Graph
+  let layoutCall: Parameters<Engine['call']> | undefined
+  try {
+    graph = load(log, refs.map((ref) => ref.replace(/^./, (letter) => hash(letter))).join('\n'))
+    layoutCall = calls.mock.calls.find(([name]) => name === 'bg_build_layout')
+  } finally {
+    calls.mockRestore()
+  }
+  const lanes = layoutCall?.[6] as WasmArray<Uint32Array>
+  expect([...lanes.values]).toEqual([2, 4, 2, 2, 3, 1, 1, 5])
+
   const view = graph.view()
   view.setLongLinesHidden(false)
   const rows = elementsOf(view.rows(0, 8))
@@ -412,6 +424,20 @@ describe('a view', () => {
     const top = view.rows(0, 1)
     expect(errorOf(() => view.rows(0, 300))).toMatchObject({ code: 'TooLarge' })
     expect(view.rows(0, 1)).toEqual(top)
+  })
+
+  test('and its width throw TooLarge when memory is full, and the graph stays usable', () => {
+    const graph = load(star(300), '', { maxBytes: 200_000 })
+    const view = graph.view()
+    const others: View[] = []
+    const fill = () => {
+      for (;;) others.push(graph.view())
+    }
+    expect(errorOf(fill)).toMatchObject({ code: 'TooLarge' })
+    expect(errorOf(() => view.recommendedWidth)).toMatchObject({ code: 'TooLarge' })
+    expect(graph.hashOf(7)).toBe(counterHash(7))
+    for (const other of others) other.free()
+    expect(view.recommendedWidth).toBe(load(star(300)).view().recommendedWidth)
   })
 })
 

@@ -36,7 +36,6 @@ interface GraphArrays {
 
 const DEFAULT_MAX_BYTES = 2 * 1024 ** 3
 
-// Slots of `st`.
 const ST_LENGTH = 8
 const ST_COMMITS = 0
 const ST_HASHES = 1
@@ -110,7 +109,7 @@ export class Graph {
     return String.fromCharCode(...this.#hashText.values.subarray(0, length))
   }
 
-  /** A new view with long lines hidden, as in JetBrains. */
+  /** A new view with long lines hidden, as in JetBrains. If it throws `TooLarge`, the graph still works. */
   view(): View {
     this.#engine.assertLive()
     return new View(this.#engine, this.commitCount, this.#arrays)
@@ -152,11 +151,7 @@ export class GraphLoader {
     this.#input = new WasmArray(engine, Uint8Array)
   }
 
-  /**
-   * Adds the next bytes of `git log --date-order --format='%H %ct %P'`, cut anywhere. You can reuse the array after it.
-   * It throws `BadRecord` with the line number for a line that is not a commit record, a commit listed twice, and a
-   * parent listed above its child.
-   */
+  /** Adds the next bytes of `git log --date-order --format='%H %ct %P'`, cut anywhere. A bad line throws `BadRecord`. */
   push(bytes: Uint8Array): void {
     this.#assertOpen()
     this.#stopOnError(() => {
@@ -166,7 +161,7 @@ export class GraphLoader {
 
   /**
    * Builds the graph and ends the loader. `refs` holds one `<hash> <full ref name>` per line.
-   * For a tag, give the hash of the commit it points at, never the hash of the tag object.
+   * For a tag, give the hash of the commit it points at. A ref with the hash of a tag object is ignored.
    */
   finish(refs: Uint8Array = new Uint8Array(0)): Graph {
     this.#assertOpen()
@@ -367,8 +362,8 @@ export class View {
   }
 
   /**
-   * A width in columns that suits the first 20,000 rows. It can be 0 for a graph that is not empty, so draw at least as
-   * wide as the rows on screen.
+   * A width in columns that suits the first 20,000 rows. If it throws `TooLarge`, the view still works.
+   * It can be 0 for a graph that is not empty, so draw at least as wide as the rows on screen.
    */
   get recommendedWidth(): number {
     this.#assertOpen()
@@ -376,7 +371,10 @@ export class View {
     return this.#width
   }
 
-  /** A copy of `count` packed rows from row `start`, for `unpackRows`. Rows past the end throw `OutOfRange`. */
+  /**
+   * A copy of `count` packed rows from row `start`, for `unpackRows`. Rows past the end throw `OutOfRange`.
+   * If it throws `TooLarge`, the view still works, so you can ask for fewer rows.
+   */
   rows(start: number, count: number): Int32Array {
     this.#assertOpen()
     if (!isCount(start) || !isCount(count) || start + count > this.rowCount) {

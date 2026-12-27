@@ -4,7 +4,7 @@ A commit graph engine. The core is written in Blood and ships as one WebAssembly
 
 ## Build and check
 
-You need Blood 0.0.24, Clang 16 or later with a WebAssembly target, `wasm-ld`, Bun, and Node 20 or later.
+You need Blood 0.0.24, Clang 16 or later with a WebAssembly target, `wasm-ld`, Bun, and Node 22.3 or later (Node 20 also works, from 20.16).
 
 - `scripts/build-wasm.sh` builds `loader/graph.wasm`.
 - `scripts/check.sh` runs everything: the core rules, `blood check`, `blood lint`, `blood test`, the WebAssembly build, the type check and the loader tests. Run it before each commit.

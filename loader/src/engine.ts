@@ -24,6 +24,9 @@ export interface SizedArrays {
   readonly need: WasmArray<BigUint64Array>
 }
 
+/** Raise this and `bg_abi` together when the loader could misread, or lack a function in, an older graph.wasm. */
+export const ABI_VERSION = 1
+
 export const BAD_INPUT = -1
 const TOO_SMALL = -3
 
@@ -44,6 +47,7 @@ export class Engine {
     const module = wasm instanceof WebAssembly.Module ? wasm : new WebAssembly.Module(wasm)
     const instance = new WebAssembly.Instance(module, {})
     const engine = new Engine(instance.exports as WasmExports, maxBytes)
+    engine.#checkVersion()
     engine.#invoke('__wasm_call_ctors', [])
     return engine
   }
@@ -103,6 +107,14 @@ export class Engine {
 
   drop(): void {
     this.#exports = undefined
+  }
+
+  #checkVersion(): void {
+    const version = typeof this.#live()['bg_abi'] === 'function' ? this.#invoke('bg_abi', []) : undefined
+    if (version === ABI_VERSION) return
+    const found = version === undefined ? 'no version' : `version ${version}`
+    const message = `This graph.wasm has ${found}, and the loader needs version ${ABI_VERSION}.`
+    throw new EngineError('EngineFailed', `${message} Use the file from the same package.`)
   }
 
   #live(): WasmExports {
