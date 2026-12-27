@@ -151,7 +151,7 @@ test "parse_chunk ignores extra spaces, carriage returns and empty lines" {
     assert log.parents[..2] == [1, 2]
 }
 
-// The search reads blocks of up to 32 bytes, so the end has to be found at each place in several of them.
+// A search that reads many bytes at once can go wrong near the end of its input, so this tries every length and place.
 test "find_line_end and field_end find the first end from any start" {
     for len in 0..150 {
         for end in 0..=len {
@@ -164,6 +164,24 @@ test "find_line_end and field_end find the first end from any start" {
             for from in 0..=end {
                 assert find_line_end(lines[..len], from) == end
                 assert field_end(fields[..len], from) == end
+            }
+        }
+    }
+}
+
+test "find_line_end and field_end search inputs of thousands of bytes" {
+    for len in [4096u64, 5003] {
+        for end in [0u64, len / 2, len - 1, len] {
+            let line: [u8; 5003] = ['x'; 5003]
+            let field: [u8; 5003] = ['x'; 5003]
+            if end < len {
+                line[end] = '\n'
+                field[end] = ' '
+            }
+            for from in [0u64, 1, 33, 1000, len / 2, len / 2 + 1, len - 1, len] {
+                let found = if from <= end { end } else { len }
+                assert find_line_end(line[..len], from) == found
+                assert field_end(field[..len], from) == found
             }
         }
     }
