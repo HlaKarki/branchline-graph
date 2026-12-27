@@ -1,14 +1,16 @@
+import type { WasmModule } from './check.js'
 import { EngineError } from './errors.js'
 
-let compiled: WebAssembly.Module | undefined
+let compiled: WasmModule | undefined
 
 /** Compiles the graph.wasm that ships with the package, once. Only Node, and what runs Node modules, can read it. */
-export function packagedWasm(): WebAssembly.Module {
+export function packagedWasm(): WasmModule {
   compiled ??= compileFile(new URL('../graph.wasm', import.meta.url))
   return compiled
 }
 
-export function compileFile(file: URL): WebAssembly.Module {
+/** @internal */
+export function compileFile(file: URL): WasmModule {
   const bytes = readBytes(file)
   try {
     return new WebAssembly.Module(bytes)

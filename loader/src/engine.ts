@@ -1,4 +1,5 @@
 import type { WasmArray } from './array.js'
+import { typeName, type WasmSource } from './check.js'
 import { TOO_SMALL } from './core.js'
 import { EngineError } from './errors.js'
 
@@ -30,10 +31,10 @@ export const ABI_VERSION = 3
 
 const MAX_WASM_BYTES = 2 ** 32 - 1
 
-function compile(wasm: WebAssembly.Module | BufferSource): WebAssembly.Module {
-  if (wasm instanceof WebAssembly.Module) return wasm
+function compile(wasm: WasmSource): WebAssembly.Module {
+  if (typeName(wasm) === 'WebAssembly.Module') return wasm
   try {
-    return new WebAssembly.Module(wasm)
+    return new WebAssembly.Module(wasm as BufferSource)
   } catch (cause) {
     const message = 'Cannot start graph.wasm. The wasm option takes the bytes of the file or its compiled module.'
     throw new EngineError('EngineFailed', message, { cause })
@@ -60,7 +61,7 @@ export class Engine {
     this.#maxBytes = Math.min(maxBytes, MAX_WASM_BYTES)
   }
 
-  static create(wasm: WebAssembly.Module | BufferSource, maxBytes: number): Engine {
+  static create(wasm: WasmSource, maxBytes: number): Engine {
     const engine = new Engine(instantiate(compile(wasm)).exports as WasmExports, maxBytes)
     engine.#checkVersion()
     engine.#invoke('__wasm_call_ctors', [])

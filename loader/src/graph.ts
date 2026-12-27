@@ -1,4 +1,5 @@
 import { WasmArray } from './array.js'
+import { isTypedArray, isWasmSource, outOfRange, type WasmSource } from './check.js'
 import {
   BAD_INPUT,
   HIDDEN_LIMITS,
@@ -23,7 +24,7 @@ import { recommendedWidth } from './width.js'
 
 export interface BeginOptions {
   /** The bytes of graph.wasm or its compiled module. Node reads the file in the package when you leave this out. */
-  wasm?: WebAssembly.Module | BufferSource
+  wasm?: WasmSource
   /** The most memory the graph can take, 2 GiB by default. */
   maxBytes?: number
   /**
@@ -77,19 +78,30 @@ export class Graph {
   readonly #arrays: GraphArrays
   readonly #hashText: WasmArray<Uint8Array>
 
-  /** @internal */
-  constructor(engine: Engine, commitCount: number, arrays: GraphArrays) {
+  private constructor(engine: Engine, commitCount: number, arrays: GraphArrays) {
+    assertMade(engine, 'Make a Graph with Graph.begin.')
     this.commitCount = commitCount
     this.#engine = engine
     this.#arrays = arrays
     this.#hashText = new WasmArray(engine, Uint8Array, 2 * MAX_HASH_BYTES)
   }
 
+  /** @internal */
+  static make(engine: Engine, commitCount: number, arrays: GraphArrays): Graph {
+    return new Graph(engine, commitCount, arrays)
+  }
+
   /** Starts a graph. `root` is a number for the repository, and this version accepts it but does not use it. */
   static begin(root = 0, options: BeginOptions = {}): GraphLoader {
-    const { maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed(), pieceBytes = PIECE_BYTES } = options
     if (!isCount(root)) {
       throw outOfRange('The repository number must be 0 or a positive integer', root)
+    }
+    if (typeof options !== 'object' || options === null) {
+      throw outOfRange('The options must be an object', options)
+    }
+    const { wasm, maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed(), pieceBytes = PIECE_BYTES } = options
+    if (wasm !== undefined && !isWasmSource(wasm)) {
+      throw outOfRange('The wasm option takes the bytes of graph.wasm or its compiled module', wasm)
     }
     if (typeof maxBytes !== 'number' || !(maxBytes >= 0)) {
       throw outOfRange('maxBytes must be a number from 0', maxBytes)
@@ -97,12 +109,16 @@ export class Graph {
     if (typeof hashSeed !== 'bigint' || hashSeed < 0n || hashSeed > LARGEST_SEED) {
       throw outOfRange(`hashSeed must be a bigint from 0 to ${LARGEST_SEED}`, hashSeed)
     }
-    return new GraphLoader(Engine.create(options.wasm ?? packagedWasm(), maxBytes), hashSeed, pieceBytes)
+    if (pieceBytes !== Infinity && (!isCount(pieceBytes) || pieceBytes === 0)) {
+      throw outOfRange('pieceBytes must be a positive integer or Infinity', pieceBytes)
+    }
+    return GraphLoader.make(Engine.create(wasm ?? packagedWasm(), maxBytes), hashSeed, pieceBytes)
   }
 
   /** The commit number of a full lowercase hash, or undefined for any other string and for a commit that is not loaded. */
   indexOf(hash: string): number | undefined {
     this.#engine.assertLive()
+    if (typeof hash !== 'string') throw outOfRange('indexOf takes a hash as a string', hash)
     if (!HASH.test(hash)) return undefined
     this.#hashText.values.set(Uint8Array.from(hash, (char) => char.charCodeAt(0)))
     const { st, keys, hashSeed, table, nodeOfHash } = this.#arrays
@@ -115,6 +131,7 @@ export class Graph {
   /** The hash of a commit number, or undefined for a number that is not one. */
   hashOf(index: number): string | undefined {
     this.#engine.assertLive()
+    assertNumber(index, 'A commit number')
     if (!isCount(index) || index >= this.commitCount) return undefined
     const { st, keys, hashOfRow } = this.#arrays
     const id = BigInt(hashOfRow.values[index]!)
@@ -125,7 +142,7 @@ export class Graph {
   /** A new view with long lines hidden, as in JetBrains. If it throws `TooLarge`, the graph still works. */
   view(): View {
     this.#engine.assertLive()
-    return new View(this.#engine, this.commitCount, this.#arrays)
+    return View.make(this.#engine, this.commitCount, this.#arrays)
   }
 
   /** Gives the memory back. Later calls on the graph or its views throw `EngineFailed`, except another `free`. */
@@ -134,7 +151,10 @@ export class Graph {
   }
 }
 
-/** Takes the output of `git log` and builds a graph from it. Any error it throws ends the loader. */
+/**
+ * Takes the output of `git log` and builds a graph from it. Make one with `Graph.begin`.
+ * Any error it throws ends the loader, except the `OutOfRange` for an argument of the wrong type.
+ */
 export class GraphLoader {
   readonly #engine: Engine
   readonly #hashSeed: bigint
@@ -151,8 +171,8 @@ export class GraphLoader {
   #waiting = 0
   #finished = false
 
-  /** @internal */
-  constructor(engine: Engine, hashSeed: bigint, pieceBytes: number) {
+  private constructor(engine: Engine, hashSeed: bigint, pieceBytes: number) {
+    assertMade(engine, 'Make a GraphLoader with Graph.begin.')
     this.#engine = engine
     this.#hashSeed = hashSeed
     this.#pieceBytes = pieceBytes
@@ -168,12 +188,18 @@ export class GraphLoader {
     this.#input = new WasmArray(engine, Uint8Array)
   }
 
+  /** @internal */
+  static make(engine: Engine, hashSeed: bigint, pieceBytes: number): GraphLoader {
+    return new GraphLoader(engine, hashSeed, pieceBytes)
+  }
+
   /**
    * Adds the next bytes of `git log --date-order --no-show-signature --format='%H %ct %P'`, cut anywhere.
    * A line that it cannot use throws `BadRecord`.
    */
   push(bytes: Uint8Array): void {
     this.#assertOpen()
+    if (!isTypedArray(bytes, 'Uint8Array')) throw outOfRange('push takes the bytes of the log as a Uint8Array', bytes)
     this.#stopOnError(() => {
       const size = this.#pieceBytes
       for (let at = 0; at < bytes.length; at += size) this.#take(bytes.subarray(at, at + size))
@@ -186,6 +212,7 @@ export class GraphLoader {
    */
   finish(refs: Uint8Array = new Uint8Array(0)): Graph {
     this.#assertOpen()
+    if (!isTypedArray(refs, 'Uint8Array')) throw outOfRange('finish takes the bytes of the refs as a Uint8Array', refs)
     return this.#stopOnError(() => {
       this.#parse(this.#waiting)
       this.#input.free()
@@ -274,7 +301,7 @@ export class GraphLoader {
     const commits = this.#count(ST_COMMITS)
     const edges = this.#buildEdges(commits)
     const lanes = this.#buildLanes(commits, edges, refs)
-    return new Graph(this.#engine, commits, {
+    return Graph.make(this.#engine, commits, {
       st: this.#st,
       keys: this.#keys,
       hashSeed: this.#hashSeed,
@@ -386,8 +413,8 @@ export class View {
   #width: number | undefined
   #freed = false
 
-  /** @internal */
-  constructor(engine: Engine, rowCount: number, arrays: GraphArrays) {
+  private constructor(engine: Engine, rowCount: number, arrays: GraphArrays) {
+    assertMade(engine, 'Make a View with graph.view().')
     this.rowCount = rowCount
     this.#engine = engine
     this.#arrays = arrays
@@ -395,6 +422,11 @@ export class View {
     this.#cells = new WasmArray(engine, Int32Array)
     this.#scratch = new WasmArray(engine, Int32Array)
     this.#need = new WasmArray(engine, BigUint64Array, 2)
+  }
+
+  /** @internal */
+  static make(engine: Engine, rowCount: number, arrays: GraphArrays): View {
+    return new View(engine, rowCount, arrays)
   }
 
   /**
@@ -412,6 +444,7 @@ export class View {
    * If it throws `TooLarge`, the view still works, so you can ask for fewer rows.
    */
   rows(start: number, count: number): Int32Array {
+    this.#assertRows(start, count)
     const words = this.#packRows(start, count)
     return this.#packed.values.slice(0, words)
   }
@@ -422,6 +455,7 @@ export class View {
    * @internal
    */
   draw(start: number, count: number): Int32Array {
+    this.#assertRows(start, count)
     const above = start > 0 && count > 0 ? 1 : 0
     const words = this.#packRows(start - above, count + above)
     const length = this.#engine.callSized(
@@ -439,12 +473,17 @@ export class View {
     return drawn.subarray(rowAbove && rowAbove.cells.byteOffset / drawn.BYTES_PER_ELEMENT + rowAbove.cells.length)
   }
 
-  #packRows(start: number, count: number): number {
+  #assertRows(start: number, count: number): void {
     this.#assertOpen()
+    assertNumber(start, 'The first row')
+    assertNumber(count, 'The number of rows')
     if (!isCount(start) || !isCount(count) || start + count > this.rowCount) {
       const message = `Cannot read ${count} rows from row ${start}. The view has ${this.rowCount} rows.`
       throw new EngineError('OutOfRange', message)
     }
+  }
+
+  #packRows(start: number, count: number): number {
     const { edges, layoutIndex, headNodes, headLayout, headColor } = this.#arrays
     const words = this.#engine.callSized(
       'bg_gen_rows',
@@ -465,12 +504,14 @@ export class View {
   /** The row of a commit number, or undefined for a number that is not one. */
   rowOf(index: number): number | undefined {
     this.#assertOpen()
+    assertNumber(index, 'A commit number')
     return isCount(index) && index < this.rowCount ? index : undefined
   }
 
   /** Hides or shows the middle of long lines, and returns the rows to draw again. */
   setLongLinesHidden(on: boolean): RowRange[] {
     this.#assertOpen()
+    if (typeof on !== 'boolean') throw outOfRange('setLongLinesHidden takes true or false', on)
     if (on === this.#longLinesHidden) return []
     this.#longLinesHidden = on
     this.#width = undefined
@@ -522,14 +563,11 @@ function isCount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-function outOfRange(rule: string, value: unknown): EngineError {
-  return new EngineError('OutOfRange', `${rule}, not ${textOf(value)}.`)
+function assertNumber(value: number, name: string): void {
+  if (typeof value !== 'number') throw outOfRange(`${name} must be a number`, value)
 }
 
-function textOf(value: unknown): string {
-  try {
-    return String(value)
-  } catch {
-    return `a value of type ${typeof value}`
-  }
+/** TypeScript refuses `new` on the classes here, and JavaScript gets this message. */
+function assertMade(engine: Engine, advice: string): void {
+  if (!(engine instanceof Engine)) throw new EngineError('OutOfRange', advice)
 }

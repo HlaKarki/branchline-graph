@@ -1,3 +1,4 @@
+import { isTypedArray, outOfRange } from './check.js'
 import { ELEMENT_INTS, FLAG_ARROW, FLAG_DOWN, FLAG_LINE, FLAG_TERMINAL, ROW_INTS, STYLE_DASHED } from './core.js'
 
 export interface Dot {
@@ -33,6 +34,7 @@ const STYLES = ['solid', 'dashed', 'dotted'] as const
 
 /** Turns the integers from `View.rows` into objects. */
 export function unpackRows(packed: Int32Array): Row[] {
+  if (!isTypedArray(packed, 'Int32Array')) throw outOfRange('unpackRows takes the Int32Array that rows returns', packed)
   const rows: Row[] = []
   let at = 0
   while (at < packed.length) {

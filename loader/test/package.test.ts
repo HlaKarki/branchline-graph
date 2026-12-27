@@ -3,6 +3,7 @@ import {
   copyFileSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -22,6 +23,36 @@ const LOG = `${'a'.repeat(40)} 1\n`
 const loaderFolder = fileURLToPath(new URL('..', import.meta.url))
 
 const TEXTS = ['LICENSE', 'NOTICE', 'README.md']
+
+/** A program that uses every export of the package. */
+const CONSUMER = `
+import { EngineError, Graph, GraphLoader, View, colorOf, unpackRows } from 'branchline-graph'
+import type { BeginOptions, Dot, ErrorCode, Line, Row, RowRange } from 'branchline-graph'
+
+declare const bytes: Uint8Array
+const options: BeginOptions = { wasm: bytes, maxBytes: 5, hashSeed: 5n }
+const loader: GraphLoader = Graph.begin(0, options)
+Graph.begin(0, { wasm: bytes.buffer as ArrayBuffer })
+loader.push(bytes)
+const graph: Graph = loader.finish(bytes)
+const view: View = graph.view()
+const ranges: RowRange[] = view.setLongLinesHidden(false)
+const rows: Row[] = unpackRows(view.rows(0, graph.commitCount))
+const [dot, line]: [Dot | undefined, Line | undefined] = [rows[0]?.dot, rows[0]?.lines[0]]
+const code: ErrorCode = new EngineError('BadRef', 'No ref').code
+export const results = [ranges, dot, line, code, colorOf(5)]
+
+// @ts-expect-error
+new Graph()
+// @ts-expect-error
+new GraphLoader()
+// @ts-expect-error
+new View()
+// @ts-expect-error
+Graph.begin(0, { wasm: 'graph.wasm' })
+// @ts-expect-error
+Graph.begin(0, { wasm: Promise.resolve(bytes) })
+`
 
 describe('npm pack', () => {
   let root: string
@@ -67,6 +98,26 @@ describe('npm pack', () => {
     }
     expect(textsLeft()).toEqual([])
   }, 2 * TIME_LIMIT)
+
+  test('has types that compile with no DOM library, and that refuse new on the classes', () => {
+    const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: copy, ...LIMIT })
+    expect(build.exitCode).toBe(0)
+    const project = join(root, 'project')
+    mkdirSync(join(project, 'node_modules'), { recursive: true })
+    symlinkSync(copy, join(project, 'node_modules/branchline-graph'))
+    symlinkSync(join(loaderFolder, 'node_modules/@types'), join(project, 'node_modules/@types'))
+    writeFileSync(join(project, 'package.json'), '{ "type": "module" }')
+    writeFileSync(join(project, 'use.ts'), CONSUMER)
+
+    const declarations = readdirSync(join(copy, 'dist')).filter((name) => name.endsWith('.d.ts'))
+    const files = ['use.ts', ...declarations.map((name) => join(copy, 'dist', name))]
+    for (const types of [[], ['node']]) {
+      const compilerOptions = { lib: ['es2022'], types, target: 'es2022', module: 'nodenext', strict: true, noEmit: true }
+      writeFileSync(join(project, 'tsconfig.json'), JSON.stringify({ compilerOptions, files }))
+      const run = Bun.spawnSync([join(loaderFolder, 'node_modules/.bin/tsc'), '-p', project], LIMIT)
+      expect({ types, out: run.stdout.toString(), code: run.exitCode }).toEqual({ types, out: '', code: 0 })
+    }
+  }, 4 * TIME_LIMIT)
 
   const broken: [name: string, change: () => void, reason: string][] = [
     ['is missing', () => rmSync(join(copy, 'graph.wasm')), 'ENOENT: no such file or directory'],

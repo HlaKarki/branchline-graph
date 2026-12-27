@@ -1,5 +1,7 @@
 // Ported from JetBrains intellij-community, platform/vcs-log/impl/shared/src/com/intellij/vcs/log/graph/DefaultColorGenerator.kt at e1b5653ac017b94f518479abd5c943349709fc6b.
 
+import { outOfRange } from './check.js'
+
 // Java works in 32-bit floats, so each step rounds with fround to land on the same bytes.
 const f = Math.fround
 const SATURATION = f(0.4)
@@ -7,6 +9,9 @@ const BRIGHTNESS = f(0.65)
 
 /** The red, green and blue of a colour number, or null for 0, the number of a head with no ref. */
 export function colorOf(colorNumber: number): [number, number, number] | null {
+  if (typeof colorNumber !== 'number' || (colorNumber | 0) !== colorNumber) {
+    throw outOfRange('A colour number must be an integer of 32 bits', colorNumber)
+  }
   if (colorNumber === 0) return null
   const red = channel(colorNumber, 200, 30)
   const green = channel(colorNumber, 130, 50)
