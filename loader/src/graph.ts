@@ -86,13 +86,13 @@ export class Graph {
   static begin(root = 0, options: BeginOptions = {}): GraphLoader {
     const { maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed() } = options
     if (!isCount(root)) {
-      throw new EngineError('OutOfRange', `The repository number must be 0 or a positive integer, not ${root}.`)
+      throw outOfRange('The repository number must be 0 or a positive integer', root)
     }
-    if (!(maxBytes >= 0)) {
-      throw new EngineError('OutOfRange', `maxBytes must be 0 or more, not ${maxBytes}.`)
+    if (typeof maxBytes !== 'number' || !(maxBytes >= 0)) {
+      throw outOfRange('maxBytes must be a number from 0', maxBytes)
     }
-    if (hashSeed < 0n || hashSeed > LARGEST_SEED) {
-      throw new EngineError('OutOfRange', `hashSeed must be from 0 to ${LARGEST_SEED}, not ${hashSeed}.`)
+    if (typeof hashSeed !== 'bigint' || hashSeed < 0n || hashSeed > LARGEST_SEED) {
+      throw outOfRange(`hashSeed must be a bigint from 0 to ${LARGEST_SEED}`, hashSeed)
     }
     return new GraphLoader(Engine.create(options.wasm ?? packagedWasm(), maxBytes), hashSeed)
   }
@@ -479,4 +479,8 @@ function randomSeed(): bigint {
 
 function isCount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
+}
+
+function outOfRange(rule: string, value: unknown): EngineError {
+  return new EngineError('OutOfRange', `${rule}, not ${String(value)}.`)
 }

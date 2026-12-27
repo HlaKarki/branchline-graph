@@ -20,7 +20,7 @@ const HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const TIME = /^-?[0-9]+$/
 const PREFIX = /^refs\/(?:heads|remotes|tags)\//
 
-/** The fields of each line, or undefined for a blank one. A space at the start makes an empty first field. */
+/** A space at the start of a line makes an empty first field. */
 function fieldsOf(bytes: Uint8Array): (string[] | undefined)[] {
   const lines = Buffer.from(bytes).toString('latin1').split('\n')
   return lines.map((line) => line.replace(/[ \r]+$/, '')).map((line) => (line === '' ? undefined : line.split(/ +/)))
@@ -82,7 +82,6 @@ function linesDown(packed: Int32Array): number[][] {
   return rows
 }
 
-/** Reads everything from a graph and compares it with the log. */
 function assertGraph(graph: Graph, commits: Commit[]): void {
   expect(graph.commitCount).toBe(commits.length)
   const rowOfHash = new Map(commits.map(({ hash }, row) => [hash, row]))
@@ -106,7 +105,6 @@ function assertGraph(graph: Graph, commits: Commit[]): void {
   }
 }
 
-/** Loads the input in random pieces, reads the whole graph, frees it and returns the code it ended in. */
 function run(log: Uint8Array, refs: Uint8Array, seed: number, random: Random): string {
   const expected = expectedOf(log, refs)
   let graph: Graph
@@ -199,18 +197,20 @@ describe(`${INPUTS} seeded inputs`, () => {
     try {
       for (let seed = 0; seed < INPUTS; seed++) {
         const random = new Random(seed)
-        const { log, refs } = makeHistory(seed, 1 + random.below(20))
-        const loader = Graph.begin(0, { wasm, hashSeed: BigInt(seed) })
-        kept.push(loader)
+        const size = 1 + random.below(20)
+        const { log, refs } = makeHistory(seed, size)
         try {
+          const loader = Graph.begin(0, { wasm, hashSeed: BigInt(seed) })
+          kept.push(loader)
           loader.push(changeByte(bytesOf(log), random))
           const graph = loader.finish(bytesOf(refs))
           const view = graph.view()
           view.rows(0, view.rowCount)
           kept.push(graph, view)
           graph.free()
-        } catch (error) {
-          expect(error).toMatchObject({ code: 'BadRecord' })
+        } catch (cause) {
+          if (cause instanceof EngineError && cause.code === 'BadRecord') continue
+          throw new Error(`Seed ${seed}, ${size} commits: ${(cause as Error).message}`, { cause })
         }
       }
     } finally {
@@ -235,18 +235,22 @@ test('a freed view gives back every byte it took', () => {
   try {
     for (let seed = 0; seed < 50; seed++) {
       const { log, refs } = makeHistory(seed, 200)
-      const graph = load(bytesOf(log), bytesOf(refs), seed, new Random(seed))
-      allocs.mockClear()
-      frees.mockClear()
-      const view = graph.view()
-      view.rows(0, 50)
-      view.setLongLinesHidden(false)
-      view.rows(0, 200)
-      expect(view.recommendedWidth).toBeGreaterThan(0)
-      view.free()
-      expect(bytesOfCalls(allocs.mock.calls, 0)).toBeGreaterThan(0)
-      expect(bytesOfCalls(allocs.mock.calls, 0)).toBe(bytesOfCalls(frees.mock.calls, 1))
-      graph.free()
+      try {
+        const graph = load(bytesOf(log), bytesOf(refs), seed, new Random(seed))
+        allocs.mockClear()
+        frees.mockClear()
+        const view = graph.view()
+        view.rows(0, 50)
+        view.setLongLinesHidden(false)
+        view.rows(0, 200)
+        expect(view.recommendedWidth).toBeGreaterThan(0)
+        view.free()
+        expect(bytesOfCalls(allocs.mock.calls, 0)).toBeGreaterThan(0)
+        expect(bytesOfCalls(allocs.mock.calls, 0)).toBe(bytesOfCalls(frees.mock.calls, 1))
+        graph.free()
+      } catch (cause) {
+        throw new Error(`Seed ${seed}, 200 commits: ${(cause as Error).message}`, { cause })
+      }
     }
   } finally {
     allocs.mockRestore()

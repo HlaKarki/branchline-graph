@@ -228,7 +228,6 @@ test "order_heads sorts 100000 branches on as many commits" {
     assert head_color[99999] == 1428594633
 }
 
-// 40 digits that end in the 6 digits of `row`.
 priv fn push_row_hash(mut text: Vec<u8>, row: u64) {
     for _ in 0..34 {
         text.push('a')

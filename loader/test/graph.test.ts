@@ -262,12 +262,26 @@ describe('bad input', () => {
     expect(errorOf(() => loader.finish())).toMatchObject({ code: 'EngineFailed' })
   })
 
-  test('begin refuses numbers it cannot use', () => {
-    for (const maxBytes of [-1, NaN]) {
-      expect(errorOf(() => Graph.begin(0, { wasm, maxBytes }))).toMatchObject({ code: 'OutOfRange' })
+  test('begin refuses a maxBytes or a root that it cannot use', () => {
+    for (const maxBytes of [-1, NaN, null, '5', 5n, true, Symbol('5')]) {
+      const error = errorOf(() => Graph.begin(0, { wasm, maxBytes: maxBytes as number }))
+      expect(error.code).toBe('OutOfRange')
+      expect(error.message).toBe(`maxBytes must be a number from 0, not ${String(maxBytes)}.`)
     }
-    for (const root of [-1, 0.5, NaN]) {
-      expect(errorOf(() => Graph.begin(root, { wasm }))).toMatchObject({ code: 'OutOfRange' })
+    for (const root of [-1, 0.5, NaN, null, '5', 5n, true, Symbol('5')]) {
+      const error = errorOf(() => Graph.begin(root as number, { wasm }))
+      expect(error.code).toBe('OutOfRange')
+      expect(error.message).toBe(`The repository number must be 0 or a positive integer, not ${String(root)}.`)
+    }
+  })
+
+  test('begin refuses a wasm option that is not a graph.wasm file', () => {
+    const page = bytesOf('<!doctype html>')
+    for (const source of [page, new Uint8Array(0), 'graph.wasm', 5, Promise.resolve(wasm)]) {
+      const error = errorOf(() => Graph.begin(0, { wasm: source as WebAssembly.Module }))
+      expect(error.code).toBe('EngineFailed')
+      expect(error.message).toBe('Cannot start graph.wasm. The wasm option takes the bytes of the file or its compiled module.')
+      expect(error.cause).toBeInstanceOf(Error)
     }
   })
 })
@@ -320,7 +334,6 @@ describe('input that fills the arrays the most', () => {
 describe('the seed of the hash table', () => {
   const LARGEST = 2n ** 64n - 1n
 
-  /** The seed that each kind of call got while `run` ran. */
   function seedsIn(run: () => void): Map<string, Set<unknown>> {
     const seeds = new Map<string, Set<unknown>>()
     const place: Record<string, number> = { bg_parse_chunk: 3, bg_rehash: 2, bg_find_hash: 3, bg_parse_refs: 3 }
@@ -373,11 +386,17 @@ describe('the seed of the hash table', () => {
     for (const seed of [1n, 2n ** 63n, LARGEST, undefined]) expect(seen(seed)).toEqual(want)
   })
 
-  test('is refused when it does not fit in 64 bits', () => {
-    for (const hashSeed of [-1n, LARGEST + 1n]) {
-      const error = errorOf(() => Graph.begin(0, { wasm, hashSeed }))
+  test('is random when hashSeed is undefined', () => {
+    const [first, second] = [seedsIn(useAll({ hashSeed: undefined })), seedsIn(useAll({ hashSeed: undefined }))]
+    expect(first.size).toBe(4)
+    expect(first).not.toEqual(second)
+  })
+
+  test('is refused when it is not a bigint that fits in 64 bits', () => {
+    for (const hashSeed of [-1n, LARGEST + 1n, 5, 1.5, NaN, null, '5', true, Symbol('5')]) {
+      const error = errorOf(() => Graph.begin(0, { wasm, hashSeed: hashSeed as bigint }))
       expect(error.code).toBe('OutOfRange')
-      expect(error.message).toBe(`hashSeed must be from 0 to ${LARGEST}, not ${hashSeed}.`)
+      expect(error.message).toBe(`hashSeed must be a bigint from 0 to ${LARGEST}, not ${String(hashSeed)}.`)
     }
   })
 })

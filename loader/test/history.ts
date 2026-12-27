@@ -3,7 +3,6 @@ export interface History {
   log: string
   /** The input for `finish`, with a branch on each tip and some tags. */
   refs: string
-  /** The hash of each row. */
   hashes: string[]
 }
 
@@ -15,7 +14,7 @@ export class Random {
     this.#state = seed | 0
   }
 
-  /** 32 random bits (mulberry32). */
+  /** This is mulberry32. */
   next(): number {
     this.#state = (this.#state + 0x6d2b79f5) | 0
     let mixed = Math.imul(this.#state ^ (this.#state >>> 15), this.#state | 1)
@@ -23,7 +22,6 @@ export class Random {
     return (mixed ^ (mixed >>> 14)) >>> 0
   }
 
-  /** An integer from 0 up to `end`, without `end`. */
   below(end: number): number {
     return this.next() % end
   }
@@ -46,7 +44,6 @@ interface Commit {
 
 const MOST_BRANCHES = 40
 
-/** A log of `size` commits with long-lived and short branches, merges, octopus merges, new roots and parents that are not loaded. */
 export function makeHistory(seed: number, size: number): History {
   const random = new Random(seed)
   const digits = random.below(4) === 0 ? 64 : 40

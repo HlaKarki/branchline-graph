@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { colorOf, Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
+import { Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
 import { Random, makeHistory } from './history.js'
 import { NONE, bytesOf, wasm } from './support.js'
 
@@ -10,9 +10,9 @@ const LIMIT_MS = 60_000
 const ROW_INTS = 3
 const ELEMENT_INTS = 8
 
-/** The packed rows of a view in one array, with the start of each row and the end. */
 interface Packed {
   words: Int32Array
+  /** The place of each row in `words`, and then the length of `words`. */
   starts: number[]
 }
 
@@ -63,18 +63,33 @@ function assertColumns({ words, starts }: Packed): void {
       owners.set(column, owner)
     }
     if (dots !== 1) expect({ row, dots }).toEqual({ row, dots: 1 })
-    // One element in two columns is a clash too.
     const names = [...owners.values()]
     if (new Set(names).size !== names.length) expect({ row, names }).toEqual({ row, names: [...new Set(names)] })
   }
 }
 
-function assertColors(rows: Row[]): void {
-  const colors = new Set(rows.flatMap(({ dot, lines }) => [dot.color, ...lines.map((line) => line.color)]))
-  expect(colors.has(NONE)).toBe(false)
-  for (const color of colors) {
-    const channels = colorOf(color) ?? [0, 0, 0]
-    expect(channels.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)).toBe(true)
+/**
+ * A line has the colour of its end in the higher lane, and rows show no lane numbers, so the heads and dots have to tell.
+ * A line to a commit of another head comes from the higher lane. The dots of one head show their lane number as their
+ * colour, except in its first and lowest lane.
+ */
+function lineColor(rows: Row[], up: number, down: number): number {
+  if (up === NONE || down === NONE) return rows[up === NONE ? down : up]!.dot.color
+  const [above, below] = [rows[up]!, rows[down]!]
+  if (above.head !== below.head || below.dot.color === rows[below.head]!.dot.color) return above.dot.color
+  if (above.dot.color === rows[above.head]!.dot.color) return below.dot.color
+  return Math.max(above.dot.color, below.dot.color)
+}
+
+function assertColors(rows: Row[], { words, starts }: Packed): void {
+  expect(rows.filter(({ dot }) => dot.color === NONE)).toEqual([])
+  for (let row = 0; row + 1 < starts.length; row++) {
+    for (let at = starts[row]! + ROW_INTS; at < starts[row + 1]!; at += ELEMENT_INTS) {
+      if ((words[at]! & 1) === 0) continue
+      const [color, up, down] = [words[at + 3]!, words[at + 4]!, words[at + 5]!]
+      const expected = lineColor(rows, up, down)
+      if (color !== expected) expect({ row, up, down, color }).toEqual({ row, up, down, color: expected })
+    }
   }
 }
 
@@ -114,12 +129,13 @@ test(
       const random = new Random(seed)
       const size = seed % 20 === 0 ? MOST_COMMITS : 1 + random.below(1 + random.below(MOST_COMMITS))
       const { log, refs, hashes } = makeHistory(seed, size)
-      const loader = Graph.begin(0, { wasm, hashSeed: BigInt(seed) })
-      loader.push(bytesOf(log))
-      const graph = loader.finish(bytesOf(refs))
-      const view = graph.view()
-      let step = 'commit numbers'
+      let step = 'load'
       try {
+        const loader = Graph.begin(0, { wasm, hashSeed: BigInt(seed) })
+        loader.push(bytesOf(log))
+        const graph = loader.finish(bytesOf(refs))
+        const view = graph.view()
+        step = 'commit numbers'
         assertNumbers(graph, view, hashes)
         for (const hidden of [true, false]) {
           step = `long lines ${hidden ? 'hidden' : 'shown'}`
@@ -129,13 +145,13 @@ test(
           expect(rows.map((row) => row.commit)).toEqual(hashes.map((_, i) => i))
           assertLinesArrive(rows)
           assertColumns(packed)
-          assertColors(rows)
+          assertColors(rows, packed)
           assertWindows(view, packed, random)
         }
+        graph.free()
       } catch (cause) {
         throw new Error(`Seed ${seed}, ${size} commits, ${step}: ${(cause as Error).message}`, { cause })
       }
-      graph.free()
     }
   },
   LIMIT_MS,

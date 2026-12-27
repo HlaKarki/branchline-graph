@@ -342,7 +342,6 @@ test "gen_rows makes room for a stub beside the edges and the dot of a row" {
         mut packed.out,
         mut packed.need
     ) == 319
-    // The stub to 3 takes column 1 in row 1, between the edges to 2 and to 4.
     assert packed.out[..43] == [
         0, NONE, 5,
         3, 0, 0, NONE, 0, 2, NONE, 0,
