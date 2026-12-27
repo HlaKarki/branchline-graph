@@ -32,14 +32,8 @@ pub fn parse_chunk(
     }
     let at: u64 = 0
     while at < bytes.len() {
-        let line_end = at
-        while line_end < bytes.len() && bytes[line_end] != '\n' {
-            line_end += 1
-        }
-        let end = line_end
-        while end > at && (bytes[end - 1] == ' ' || bytes[end - 1] == '\r') {
-            end -= 1
-        }
+        let line_end = find_line_end(bytes, at)
+        let end = trim_line(bytes, at, line_end)
         st[ST_LINES] += 1
         if end > at {
             let code = parse_record(
@@ -308,6 +302,22 @@ priv fn parse_time(text: [u8]) -> Option<i64> {
         return .None
     }
     .Some(-total)
+}
+
+priv fn find_line_end(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len() && bytes[at] != '\n' {
+        at += 1
+    }
+    at
+}
+
+priv fn trim_line(bytes: [u8], from: u64, line_end: u64) -> u64 {
+    let end = line_end
+    while end > from && (bytes[end - 1] == ' ' || bytes[end - 1] == '\r') {
+        end -= 1
+    }
+    end
 }
 
 priv fn field_end(line: [u8], from: u64) -> u64 {

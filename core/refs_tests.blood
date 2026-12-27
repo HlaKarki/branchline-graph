@@ -1,0 +1,541 @@
+namespace core
+
+const UNKNOWN: str = "ffffffffffffffffffffffffffffffffffffffff"
+
+@budget(max_heap_allocs: 0)
+priv fn parse_refs_checked(
+    refs: [u8],
+    mut st: [u64],
+    keys: [u8],
+    table: [u32],
+    node_of_hash: [i32],
+    mut ref_entries: [u32]
+) -> i64 {
+    parse_refs(refs, mut st, keys, table, node_of_hash, mut ref_entries)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn order_heads_checked(
+    refs: [u8],
+    mut ref_entries: [u32],
+    ref_count: u64,
+    graph_heads: [u32],
+    mut sorted_heads: [u32],
+    mut scratch: [u32],
+    mut need: [u64]
+) -> i64 {
+    order_heads(refs, mut ref_entries, ref_count, graph_heads, mut sorted_heads, mut scratch, mut need)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn color_heads_checked(
+    refs: [u8],
+    ref_entries: [u32],
+    ref_count: u64,
+    head_nodes: [u32],
+    mut head_color: [i32]
+) -> i64 {
+    color_heads(refs, ref_entries, ref_count, head_nodes, mut head_color)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn color_rows_checked(
+    mut packed: [i32],
+    words: u64,
+    layout_index: [u32],
+    head_nodes: [u32],
+    head_layout: [u32],
+    head_color: [i32]
+) -> i64 {
+    color_rows(mut packed, words, layout_index, head_nodes, head_layout, head_color)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn compare_names_checked(a: [u8], b: [u8]) -> Ordering {
+    compare_names(a, b)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn java_hash_checked(name: [u8]) -> i32 {
+    java_hash(name)
+}
+
+// Rows 0 to 3 are A, B, C and E. D is a parent that is not loaded.
+priv fn new_ref_log() -> Log {
+    let log = new_log()
+    assert parse_checked("$A 5 $B\n$B 4 $C\n$C 3 $D\n$E 2\n", mut log) == 4
+    let not_loaded: [u32; 1] = [0]
+    assert resolve_parents(
+        mut log.st,
+        mut log.node_of_hash,
+        mut log.parent_start,
+        mut log.parents,
+        mut not_loaded
+    ) == 1
+    log
+}
+
+priv fn parse_in(text: [u8], mut log: Log, mut entries: [u32]) -> i64 {
+    parse_refs_checked(text, mut log.st, log.keys, log.table, log.node_of_hash, mut entries)
+}
+
+priv struct KeptRefs {
+    entries: [u32; 60]
+    count: u64
+}
+
+priv fn find_refs(text: str) -> KeptRefs {
+    let log = new_ref_log()
+    let before = log.st
+    let found = KeptRefs { entries: [99; 60], count: 0 }
+    let count = parse_in(text, mut log, mut found.entries)
+    assert count >= 0
+    assert log.st == before
+    found.count = count.to_u64()
+    found
+}
+
+// Each kept ref as `row rank name branch`.
+priv fn kept(text: str) -> str {
+    let found = find_refs(text)
+    let out = ""
+    for i in 0..found.count {
+        let entry = found.entries[i * 5..i * 5 + 5]
+        let start = entry[2].to_u64()
+        out.push("${entry[0]} ${entry[1]} ${text[start..start + entry[3].to_u64()]} ${entry[4]}\n")
+    }
+    out
+}
+
+priv fn ordered(text: str, graph_heads: [u32], expected: [u32]) -> KeptRefs {
+    let found = find_refs(text)
+    let size = found.count + graph_heads.len()
+    let sorted: [u32; 20] = [99; 20]
+    let scratch: [u32; 12] = [99; 12]
+    let need: [u64; 2] = [99, 99]
+    let count = order_heads_checked(
+        text,
+        mut found.entries,
+        found.count,
+        graph_heads,
+        mut sorted[..size],
+        mut scratch[..found.count],
+        mut need
+    )
+    assert count == expected.len().to_i64()
+    assert sorted[..expected.len()] == expected
+    assert need == [size, found.count]
+    found
+}
+
+priv fn assert_order(text: str, graph_heads: [u32], expected: [u32]) {
+    let _ = ordered(text, graph_heads, expected)
+}
+
+priv fn assert_bad_ref(text: str, line: u64) {
+    let log = new_ref_log()
+    let expected = log.st
+    expected[3] = line
+    let entries: [u32; 60] = [99; 60]
+    assert parse_in(text, mut log, mut entries) == BAD_INPUT
+    assert log.st == expected
+}
+
+test "parse_refs gives each kind of ref its rank and short name" {
+    let remote = "$A refs/remotes/origin/master\n$A refs/remotes/origin/main\n$B refs/remotes/origin/dev\n"
+    assert kept(remote) == "0 0 origin/master 1\n0 0 origin/main 1\n1 1 origin/dev 1\n"
+    let local = "$B refs/heads/master\n$B refs/heads/main\n$C refs/heads/topic/main\n$C refs/tags/v1\n"
+    assert kept(local) == "1 2 master 1\n1 2 main 1\n2 3 topic/main 1\n2 4 v1 0\n"
+    let other = "$A HEAD\n$E refs/stash\n$E refs/notes/heads/x\n"
+    assert kept(other) == "0 6 HEAD 1\n3 7 refs/stash 0\n3 7 refs/notes/heads/x 0\n"
+}
+
+test "parse_refs keeps master and main apart from names that only look like them" {
+    let text = "$A refs/heads/origin/main\n$A refs/remotes/main\n$A refs/tags/main\n$A refs/heads/Main\n$A main\n"
+    assert kept(text) == "0 3 origin/main 1\n0 1 main 1\n0 4 main 0\n0 3 Main 1\n0 7 main 0\n"
+}
+
+test "parse_refs reads every name that starts with HEAD as HEAD, like JetBrains" {
+    assert kept("$A HEAD_OLD\n$A refs/heads/HEAD\n") == "0 6 HEAD_OLD 1\n0 3 HEAD 1\n"
+}
+
+test "parse_refs drops refs on commits that are not loaded" {
+    assert kept("$D refs/heads/parent\n$UNKNOWN refs/heads/unknown\n$A refs/heads/a\n") == "0 3 a 1\n"
+}
+
+test "parse_refs drops origin/HEAD and keeps the HEAD of another remote" {
+    let text = "$A refs/remotes/origin/HEAD\n$A refs/heads/origin/HEAD\n$A refs/remotes/upstream/HEAD\n"
+    assert kept(text) == "0 1 upstream/HEAD 1\n"
+}
+
+test "parse_refs accepts every line shape that parse_chunk accepts" {
+    let want = "0 3 a 1\n1 3 b 1\n"
+    assert kept("$A refs/heads/a\n$B refs/heads/b\n") == want
+    assert kept("$A refs/heads/a\n$B refs/heads/b") == want
+    assert kept("$A refs/heads/a\r\n$B refs/heads/b\r\n") == want
+    assert kept("\n$A   refs/heads/a  \n\r\n  \n$B refs/heads/b \r") == want
+    assert kept("") == ""
+    assert kept("\n\r\n") == ""
+}
+
+test "parse_refs keeps repeated names and every ref of a commit" {
+    let text = "$A refs/heads/a\n$A refs/heads/a\n$B refs/heads/a\n$A refs/tags/a\n"
+    assert kept(text) == "0 3 a 1\n0 3 a 1\n1 3 a 1\n0 4 a 0\n"
+}
+
+test "parse_refs names the line of a malformed ref" {
+    assert_bad_ref("$A", 1)
+    assert_bad_ref("$A refs/heads/a\n$A \n", 2)
+    assert_bad_ref("\n\n$A refs/heads/\n", 3)
+    assert_bad_ref("${A[1..]} refs/heads/a\n", 1)
+    assert_bad_ref("${A}a refs/heads/a\n", 1)
+    assert_bad_ref("$A64 refs/heads/a\n", 1)
+    assert_bad_ref("$A refs/heads/a\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA refs/heads/a\n", 2)
+    assert_bad_ref(" $A refs/heads/a\n", 1)
+    assert_bad_ref("$A refs/heads/a b\n", 1)
+    assert_bad_ref("$A\trefs/heads/a\n", 1)
+    assert_bad_ref("refs/heads/a\n", 1)
+}
+
+test "parse_refs drops every well formed ref of a log with no commits" {
+    let log = new_log()
+    let entries: [u32; 5] = [99; 5]
+    assert parse_in("$A refs/heads/a\n$A64 refs/heads/b\n", mut log, mut entries) == 0
+    assert log.st == [0; 8]
+    assert parse_in("$A\n", mut log, mut entries) == BAD_INPUT
+    assert log.st == [0, 0, 0, 1, 0, 0, 0, 0]
+}
+
+test "parse_refs needs 5 integers per kept ref" {
+    let log = new_ref_log()
+    let text = "$A refs/heads/a\n$D refs/heads/gone\n$B refs/tags/b\n"
+    let entries: [u32; 10] = [99; 10]
+    for size in 0..10u64 {
+        assert parse_in(text, mut log, mut entries[..size]) == TOO_SMALL
+    }
+    assert parse_in(text, mut log, mut entries) == 2
+    assert log.st[3] == 4
+    assert parse_refs_checked(text, mut log.st[..7], log.keys, log.table, log.node_of_hash, mut entries) == TOO_SMALL
+    assert parse_refs_checked(text, mut log.st, log.keys, log.table[..15], log.node_of_hash, mut entries) == TOO_SMALL
+    assert parse_refs_checked(text, mut log.st, log.keys, log.table, log.node_of_hash[..1], mut entries) == TOO_SMALL
+}
+
+test "parse_refs does not trap on any byte in a ref line" {
+    let log = new_ref_log()
+    let text: [u8] = "$A refs/heads/a\n$B refs/tags/b\n"
+    let bytes: [u8; 112] = [0; 112]
+    for at in 0..text.len() {
+        for odd in [0u8, 10, 13, 32, 47, 48, 97, 127, 128, 195, 255] {
+            for i in 0..text.len() {
+                bytes[i] = if i == at { odd } else { text[i] }
+            }
+            let entries: [u32; 20] = [99; 20]
+            let code = parse_in(bytes[..text.len()], mut log, mut entries)
+            assert code >= -1 && code <= 2
+        }
+    }
+}
+
+// The orders, hashes and checksums of Java in this file come from JDK 17.
+test "compare_names sorts as the Java comparator does" {
+    let names: [str; 24] = [
+        "0", "00", "1", "01", "9", "10", "A", "a", "ab", "b", "B2", "b2", "b2/x", "b2a", "b02", "b002", "b10",
+        "feature-1", "feature/1", "z", "Été", "été", "😀", "\u{E000}"
+    ]
+    for i in 0..names.len() {
+        for j in 0..names.len() {
+            assert compare_names_checked(names[i], names[j]) == i.cmp(j)
+        }
+    }
+}
+
+test "compare_names handles spaces, prefixes and long numbers" {
+    assert compare_names_checked("", "") == .Equal
+    assert compare_names_checked("", "a") == .Less
+    assert compare_names_checked("topic", "topic1") == .Less
+    assert compare_names_checked("a 1", "a1") == .Greater
+    assert compare_names_checked("a #", "a##") == .Greater
+    assert compare_names_checked("v99999999999999999999999", "v100000000000000000000000") == .Less
+    assert compare_names_checked("a1b", "A1c") == .Less
+    assert compare_names_checked("a1", "A1") == .Greater
+}
+
+priv fn next_random(mut seed: i32, limit: i32) -> i32 {
+    seed = seed.wrapping_mul(1103515245).wrapping_add(12345)
+    (seed.to_u32() >> 16).to_i32() % limit
+}
+
+test "compare_names agrees with Java on 160000 pairs of generated names" {
+    let parts = b"aAbB0191000-/ #\xc3\xa9\xc3\x89\xc3\x9f\xe1\xba\x9e\xc5\xbf\xe2\x84\xaa\xee\x80\x80\xf0\x9f\x98\x80\xc4\xb0\xc4\xb1\xe1\xb2\x90\xe1\x83\x90\xff\xe2\x84"
+    let part_start: [u64; 28] = [
+        0, 1, 2, 3, 4, 5, 6, 7, 9, 11, 12, 13, 14, 15, 17, 19, 21, 24, 26, 29, 32, 36, 38, 40, 43, 46, 47, 49
+    ]
+    assert parts.len() == 49
+    let names: [u8; 8000] = [0; 8000]
+    let name_start: [u64; 401] = [0; 401]
+    let seed: i32 = 8
+    let at: u64 = 0
+    for i in 0..400u64 {
+        for _ in 0..next_random(mut seed, 6) {
+            let part = next_random(mut seed, 27).to_u64()
+            for from in part_start[part]..part_start[part + 1] {
+                names[at] = parts[from]
+                at += 1
+            }
+        }
+        name_start[i + 1] = at
+    }
+    let hash: i32 = 0
+    for i in 0..400u64 {
+        for j in 0..400u64 {
+            let a = names[name_start[i]..name_start[i + 1]]
+            let b = names[name_start[j]..name_start[j + 1]]
+            let sign: i32 = match compare_names_checked(a, b) {
+                .Less => 0
+                .Equal => 1
+                .Greater => 2
+            }
+            hash = hash.wrapping_mul(31).wrapping_add(sign)
+        }
+    }
+    assert hash == -327143038
+}
+
+// Letters whose case pair came to Unicode after the version that JDK 17 has.
+const NEWER_LETTERS: [u32; 17] = [
+    0x1C89, 0x2C2F, 0xA7C0, 0xA7CB, 0xA7CC, 0xA7CE, 0xA7D0, 0xA7D2, 0xA7D4,
+    0xA7D6, 0xA7D8, 0xA7DA, 0xA7DC, 0xA7DD, 0xA7E2, 0xAB6C, 0xAB6D
+]
+
+test "fold_case agrees with Java on every UTF-16 unit but 17 newer letters" {
+    let hash: i32 = 0
+    for unit in 0..0x10000u32 {
+        let newer = false
+        for letter in NEWER_LETTERS {
+            newer = newer || letter == unit
+        }
+        if !newer {
+            hash = hash.wrapping_mul(31).wrapping_add(fold_case(unit).to_i32())
+        }
+    }
+    assert hash == -530613548
+}
+
+test "java_hash gives what String.hashCode gives" {
+    assert java_hash_checked("") == 0
+    assert java_hash_checked("main") == 3343801
+    assert java_hash_checked("master") == -1081267614
+    assert java_hash_checked("origin/main") == 1685401346
+    assert java_hash_checked("HEAD") == 2213344
+    assert java_hash_checked("v1.0") == 3563901
+    assert java_hash_checked("feature/ünï😀") == 1879007751
+}
+
+test "java_hash reads malformed UTF-8 as Java does" {
+    let bytes: [u8; 24] = [
+        0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf,
+        0xe0, 0xe1, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf4, 0xf5, 0xf7, 0xf8, 0xff
+    ]
+    let hash: i32 = 0
+    let name: [u8; 4] = [0; 4]
+    let total: u64 = 1
+    for size in 1..5u64 {
+        total *= 24
+        for code in 0..total {
+            let rest = code
+            for i in 0..size {
+                name[i] = bytes[rest % 24]
+                rest /= 24
+            }
+            hash = hash.wrapping_mul(31).wrapping_add(java_hash_checked(name[..size]))
+        }
+    }
+    assert hash == -982042360
+}
+
+test "order_heads puts remote branches before local ones, and main first in each" {
+    let text = "$A refs/heads/dev\n$B refs/remotes/origin/dev\n$C refs/heads/main\n$E refs/remotes/origin/main\n"
+    assert_order(text, [0, 3], [3, 1, 2, 0])
+    assert_order("$A refs/tags/v1\n$B refs/heads/dev\n", [0], [1, 0])
+}
+
+test "order_heads sorts names by the numbers in them" {
+    assert_order("$A refs/heads/b10\n$B refs/heads/b2\n$C refs/heads/B3\n", [0], [1, 2, 0])
+}
+
+test "order_heads starts a lane at a branch and at HEAD but not at a tag" {
+    assert_order("$B refs/tags/v1\n", [0, 3], [0, 3])
+    assert_order("$B refs/stash\n", [0, 3], [0, 3])
+    assert_order("$B refs/heads/old\n", [0, 3], [1, 0, 3])
+    assert_order("$B refs/remotes/origin/old\n", [0, 3], [1, 0, 3])
+    assert_order("$B HEAD\n", [0, 3], [1, 0, 3])
+}
+
+test "order_heads lists each graph head once, and those with no ref last by row" {
+    assert_order("", [0, 1, 3], [0, 1, 3])
+    assert_order("$E refs/stash\n", [0, 1, 3], [3, 0, 1])
+    assert_order("$B refs/tags/v1\n$B refs/tags/v2\n$B refs/heads/x\n$B HEAD\n", [0, 1, 3], [1, 0, 3])
+    assert_order("", [], [])
+}
+
+test "order_heads settles the same ref on two commits by row" {
+    assert_order("$C refs/heads/x\n$A refs/heads/x\n$B refs/heads/x\n", [0, 3], [0, 1, 2, 3])
+}
+
+test "order_heads and color_heads use the best ref of each commit" {
+    let text = "$A HEAD\n$A refs/heads/dev\n$B refs/heads/feature\n$C refs/tags/v1\n$C refs/heads/zoo\n"
+    let found = ordered(text, [0], [0, 1, 2])
+    let color: [i32; 2] = [99; 2]
+    assert color_heads_checked(text, found.entries, found.count, [2, 0], mut color) == 0
+    assert color == [120794, 99349]
+}
+
+test "color_heads gives 0 to a head with no ref" {
+    let text = "$B refs/heads/main\n$E refs/tags/v1\n$C refs/heads/x\n"
+    let found = ordered(text, [0, 3], [1, 2, 3, 0])
+    let color: [i32; 4] = [99; 4]
+    assert color_heads_checked(text, found.entries, found.count, [1, 2, 3, 0], mut color) == 0
+    assert color == [3343801, 120, 3707, 0]
+    color = [99; 4]
+    assert color_heads_checked("", [], 0, [0], mut color) == 0
+    assert color == [0, 99, 99, 99]
+}
+
+test "order_heads and color_heads refuse arrays that are too short" {
+    let text = "$A refs/heads/a\n$B refs/heads/b\n"
+    let entries = find_refs(text).entries
+    let before = entries
+    let sorted: [u32; 4] = [99; 4]
+    let scratch: [u32; 2] = [99; 2]
+    let need: [u64; 2] = [99, 99]
+    assert order_heads_checked(text, mut entries, 2, [0, 3], mut sorted[..3], mut scratch, mut need) == TOO_SMALL
+    assert need == [4, 2]
+    need = [99, 99]
+    assert order_heads_checked(text, mut entries, 2, [0, 3], mut sorted, mut scratch[..1], mut need) == TOO_SMALL
+    assert need == [4, 2]
+    assert order_heads_checked(text, mut entries[..9], 2, [0, 3], mut sorted, mut scratch, mut need) == TOO_SMALL
+    assert need == [0, 0]
+    assert order_heads_checked(text, mut entries, std.u64.MAX, [0, 3], mut sorted, mut scratch, mut need) == TOO_SMALL
+    assert need == [0, 0]
+    assert order_heads_checked(text, mut entries, 2, [0, 3], mut sorted, mut scratch, mut need[..1]) == TOO_SMALL
+    assert sorted == [99; 4]
+    assert entries == before
+    assert order_heads_checked(text, mut entries, 2, [0, 3], mut sorted, mut scratch, mut need) == 3
+
+    let color: [i32; 2] = [99, 99]
+    assert color_heads_checked(text, entries, 2, [0, 1], mut color[..1]) == TOO_SMALL
+    assert color_heads_checked(text, entries[..9], 2, [0, 1], mut color) == TOO_SMALL
+    assert color_heads_checked(text, entries, std.u64.MAX, [0, 1], mut color) == TOO_SMALL
+}
+
+test "order_heads refuses graph heads that do not ascend" {
+    for second in 0..2u32 {
+        let entries: [u32; 1] = [99]
+        let sorted: [u32; 2] = [99, 99]
+        let scratch: [u32; 1] = [99]
+        let need: [u64; 2] = [0, 0]
+        assert order_heads_checked("", mut entries, 0, [1, second], mut sorted, mut scratch, mut need) == OUT_OF_RANGE
+        assert sorted == [99, 99]
+    }
+}
+
+test "order_heads and color_heads refuse a name outside the refs" {
+    let text = "$A refs/heads/a\n$B refs/heads/b\n"
+    let size = text.len().to_u32()
+    for odd in [size, size + 1, std.u32.MAX] {
+        for slot in 2..4u64 {
+            let entries = find_refs(text).entries
+            entries[5 + slot] = odd
+            let sorted: [u32; 3] = [99; 3]
+            let scratch: [u32; 2] = [99; 2]
+            let need: [u64; 2] = [0, 0]
+            let color: [i32; 2] = [99, 99]
+            assert order_heads_checked(text, mut entries, 2, [0], mut sorted, mut scratch, mut need) == OUT_OF_RANGE
+            assert color_heads_checked(text, entries, 2, [0, 1], mut color) == OUT_OF_RANGE
+        }
+    }
+}
+
+test "order_heads and color_heads do not trap on junk entries" {
+    let odd: [u32; 5] = [0, 1, 7, 2147483648, 4294967295]
+    let done: u64 = 0
+    for code in 0..15625u64 {
+        let entries: [u32; 10] = [1, 3, 0, 1, 1, 0, 0, 0, 0, 0]
+        let rest = code
+        for i in 4..10u64 {
+            entries[i] = odd[rest % 5]
+            rest /= 5
+        }
+        let sorted: [u32; 4] = [99; 4]
+        let scratch: [u32; 2] = [99; 2]
+        let need: [u64; 2] = [0, 0]
+        let color: [i32; 2] = [99, 99]
+        let count = order_heads_checked(b"ab1\xc3", mut entries, 2, [0, 7], mut sorted, mut scratch, mut need)
+        let colored = color_heads_checked(b"ab1\xc3", entries, 2, [0, 7], mut color)
+        assert count == OUT_OF_RANGE || count >= 2
+        assert colored == OUT_OF_RANGE || colored == 0
+        if count >= 0 {
+            done += 1
+        }
+    }
+    assert done > 0
+}
+
+// Two dots, a line between rows, and one line with a single end of each sort.
+priv fn uncolored_rows() -> [i32; 57] {
+    [
+        0, NONE, 3,
+        3, 0, 0, NONE, 0, 1, NONE, 0,
+        3, 1, 1, NONE, 0, NONE, -2, 2,
+        0, 0, NONE, NONE, 0, NONE, NONE, NONE,
+        1, NONE, 2,
+        1, 1, 1, NONE, NONE, 2, 5, 3,
+        0, 0, NONE, NONE, 1, NONE, NONE, NONE,
+        2, NONE, 1,
+        0, 0, NONE, NONE, 2, NONE, NONE, NONE
+    ]
+}
+
+const COLOR_SLOTS: [u64; 9] = [1, 6, 14, 22, 28, 33, 41, 47, 52]
+
+priv fn assert_colored(lanes: [u32], heads: [u32], head_layout: [u32], colors: [i32]) {
+    let packed = uncolored_rows()
+    let expected = uncolored_rows()
+    for i in 0..9u64 {
+        expected[COLOR_SLOTS[i]] = colors[i]
+    }
+    assert color_rows_checked(mut packed, 57, lanes, heads, head_layout, [-7, 70]) == 0
+    assert packed == expected
+}
+
+test "color_rows colours a line by its end with the higher lane number" {
+    assert_colored([1, 2, 3], [0, 2], [1, 3], [0, 2, -7, -7, 0, 70, 2, 2, 70])
+    assert_colored([2, 1, 4], [1, 0], [1, 2], [0, 70, 70, 70, 1, 4, -7, 0, 4])
+}
+
+test "color_rows accepts no rows and refuses short arrays" {
+    let packed = uncolored_rows()
+    assert color_rows_checked(mut packed, 0, [], [], [], []) == 0
+    assert color_rows_checked(mut packed, 58, [1, 2, 3], [0], [1], [5]) == TOO_SMALL
+    assert color_rows_checked(mut packed, 57, [1, 2, 3], [], [1], [5]) == TOO_SMALL
+    assert color_rows_checked(mut packed, 57, [1, 2, 3], [0], [1], []) == TOO_SMALL
+    assert color_rows_checked(mut packed, 57, [1, 2, 3], [], [], []) == OUT_OF_RANGE
+    assert packed == uncolored_rows()
+    assert color_rows_checked(mut packed, 57, [1, 2], [0], [1], [5]) == OUT_OF_RANGE
+}
+
+test "color_rows does not trap on any junk integer or cut" {
+    for at in 0..57u64 {
+        for odd in [NONE, NONE + 1, -1, 0, 1, 3, 4, std.i32.MAX] {
+            let packed = uncolored_rows()
+            packed[at] = odd
+            let code = color_rows_checked(mut packed, 57, [1, 2, 3], [0, 2], [1, 3], [-7, 70])
+            assert code == 0 || code == OUT_OF_RANGE
+        }
+        let packed = uncolored_rows()
+        let code = color_rows_checked(mut packed, at, [1, 2, 3], [0, 2], [1, 3], [-7, 70])
+        let whole = at == 0 || at == 27 || at == 46
+        assert (code == 0) == whole
+        assert whole || code == OUT_OF_RANGE
+    }
+}

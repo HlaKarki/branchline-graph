@@ -75,6 +75,10 @@ pub fn head_of(layout: u32, head_nodes: [u32], head_layout: [u32]) -> i64 {
     if head_layout.is_empty() {
         return OUT_OF_RANGE
     }
+    head_nodes[head_index(layout, head_layout)].to_i64()
+}
+
+priv fn head_index(layout: u32, head_layout: [u32]) -> u64 {
     let low: u64 = 0
     let high = head_layout.len()
     while high - low > 1 {
@@ -85,7 +89,7 @@ pub fn head_of(layout: u32, head_nodes: [u32], head_layout: [u32]) -> i64 {
             high = middle
         }
     }
-    head_nodes[low].to_i64()
+    low
 }
 
 priv fn check_edges(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8]) -> i64 {

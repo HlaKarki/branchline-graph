@@ -1,0 +1,518 @@
+// Ported from JetBrains intellij-community, plugins/git4idea/backend/src/{log/GitRefManager.kt,history/GitLogUtil.java}, platform/vcs-log/impl/src/com/intellij/vcs/log/graph/HeadCommitsComparator.java and platform/util/base/src/com/intellij/openapi/util/text/NaturalComparator.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+namespace core
+
+// A ref entry is `row, rank, name offset, name length, is branch`.
+priv const REF_INTS: u64 = 5
+priv const REF_RANK: u64 = 1
+priv const REF_OFFSET: u64 = 2
+priv const REF_LEN: u64 = 3
+priv const REF_BRANCH: u64 = 4
+
+// JetBrains keeps rank 5 for the current branch, which only its ref labels use.
+priv const RANK_REMOTE_MAIN: u32 = 0
+priv const RANK_REMOTE: u32 = 1
+priv const RANK_MAIN: u32 = 2
+priv const RANK_LOCAL: u32 = 3
+priv const RANK_TAG: u32 = 4
+priv const RANK_HEAD: u32 = 6
+priv const RANK_OTHER: u32 = 7
+
+priv const REPLACEMENT: u32 = 0xFFFD
+
+@derive(Copy)
+priv struct RefKind {
+    rank: u32
+    prefix: u64
+}
+
+@derive(Copy)
+priv struct Decoded {
+    code: u32
+    size: u64
+}
+
+/// Walks a UTF-8 name as the UTF-16 units of a Java string. `low` holds the second half of a pair, or 0.
+@derive(Copy)
+priv struct Cursor {
+    at: u64
+    low: u32
+}
+
+@derive(Copy)
+priv struct NumberSpan {
+    first: u64
+    end: u64
+}
+
+/// Reads `<hash> <full ref name>` lines and returns the number of refs kept.
+/// For a tag, pass the hash of the commit it points at, never the hash of the tag object.
+/// `ref_entries` takes 5 integers per kept ref, and `(refs.len() + 1) / 43 * 5` always fits, so -3 is a failure.
+/// Reads `st[1]` and `st[4]`. On -1 it writes the 1-based ref line to `st[3]`, and it changes no other slot.
+pub fn parse_refs(
+    refs: [u8],
+    mut st: [u64],
+    keys: [u8],
+    table: [u32],
+    node_of_hash: [i32],
+    mut ref_entries: [u32]
+) -> i64 {
+    if st.len() < ST_LEN || !is_power_of_two(table.len()) || node_of_hash.len() < st[ST_HASHES] {
+        return TOO_SMALL
+    }
+    let kept: u64 = 0
+    let line_number: u64 = 0
+    let at: u64 = 0
+    while at < refs.len() {
+        let line_end = find_line_end(refs, at)
+        let end = trim_line(refs, at, line_end)
+        line_number += 1
+        if end > at {
+            let line = refs[at..end]
+            let hash_end = field_end(line, 0)
+            let start = skip_spaces(line, hash_end)
+            let name = line[start..]
+            let kind = classify(name)
+            let row = find_row(line[..hash_end], st, keys, table, node_of_hash)
+            if row == BAD_INPUT || kind.prefix == name.len() || field_end(name, 0) != name.len() {
+                st[ST_LINES] = line_number
+                return BAD_INPUT
+            }
+            let short = name[kind.prefix..]
+            if row >= 0 && short != b"origin/HEAD" {
+                if kept == ref_entries.len() / REF_INTS {
+                    return TOO_SMALL
+                }
+                let entry = kept * REF_INTS
+                ref_entries[entry] = row.to_u32()
+                ref_entries[entry + REF_RANK] = kind.rank
+                ref_entries[entry + REF_OFFSET] = (at + start + kind.prefix).to_u32()
+                ref_entries[entry + REF_LEN] = short.len().to_u32()
+                ref_entries[entry + REF_BRANCH] = if kind.rank == RANK_TAG || kind.rank == RANK_OTHER { 0 } else { 1 }
+                kept += 1
+            }
+        }
+        at = line_end + 1
+    }
+    kept.to_i64()
+}
+
+/// Writes the rows to start lanes from, best ref first, and returns how many. Sorts `ref_entries` by row, best ref first.
+/// -3 with a size in `need` above what was passed means retry with that size, and any other error is a failure.
+/// `need[0]` is the length of `sorted_heads` that fits, and `need[1]` the length of `scratch`.
+pub fn order_heads(
+    refs: [u8],
+    mut ref_entries: [u32],
+    ref_count: u64,
+    graph_heads: [u32],
+    mut sorted_heads: [u32],
+    mut scratch: [u32],
+    mut need: [u64]
+) -> i64 {
+    if need.len() < 2 {
+        return TOO_SMALL
+    }
+    need[0] = 0
+    need[1] = 0
+    if ref_count > ref_entries.len() / REF_INTS {
+        return TOO_SMALL
+    }
+    need[0] = ref_count + graph_heads.len()
+    need[1] = ref_count
+    if sorted_heads.len() < need[0] || scratch.len() < need[1] {
+        return TOO_SMALL
+    }
+    for i in 0..ref_count {
+        if !has_name(refs, ref_entries, i) {
+            return OUT_OF_RANGE
+        }
+    }
+    for i in 1..graph_heads.len() {
+        if graph_heads[i] <= graph_heads[i - 1] {
+            return OUT_OF_RANGE
+        }
+    }
+
+    for i in 0..ref_count {
+        sorted_heads[i] = i.to_u32()
+    }
+    sort_refs(refs, ref_entries, true, mut sorted_heads[..ref_count], mut scratch)
+    apply_order(mut ref_entries, mut sorted_heads[..ref_count])
+
+    let count: u64 = 0
+    let next: u64 = 0
+    let first: u64 = 0
+    while first < ref_count {
+        let row = ref_entries[first * REF_INTS]
+        let end = first
+        let is_head = false
+        while end < ref_count && ref_entries[end * REF_INTS] == row {
+            is_head = is_head || ref_entries[end * REF_INTS + REF_BRANCH] != 0
+            end += 1
+        }
+        while next < graph_heads.len() && graph_heads[next] < row {
+            next += 1
+        }
+        if is_head || (next < graph_heads.len() && graph_heads[next] == row) {
+            sorted_heads[count] = first.to_u32()
+            count += 1
+        }
+        first = end
+    }
+    sort_refs(refs, ref_entries, false, mut sorted_heads[..count], mut scratch)
+    for i in 0..count {
+        sorted_heads[i] = ref_entries[sorted_heads[i].to_u64() * REF_INTS]
+    }
+
+    for row in graph_heads {
+        if first_ref(row, ref_entries, ref_count) == ref_count {
+            sorted_heads[count] = row
+            count += 1
+        }
+    }
+    count.to_i64()
+}
+
+/// The index of the best ref of a row in entries that `order_heads` sorted, or `ref_count`.
+priv fn first_ref(row: u32, ref_entries: [u32], ref_count: u64) -> u64 {
+    let low: u64 = 0
+    let high = ref_count
+    while low < high {
+        let middle = low + (high - low) / 2
+        if ref_entries[middle * REF_INTS] < row {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    if low < ref_count && ref_entries[low * REF_INTS] == row { low } else { ref_count }
+}
+
+priv fn has_name(refs: [u8], ref_entries: [u32], entry: u64) -> bool {
+    let start = ref_entries[entry * REF_INTS + REF_OFFSET].to_u64()
+    start + ref_entries[entry * REF_INTS + REF_LEN].to_u64() <= refs.len()
+}
+
+priv fn name_of(refs: [u8], ref_entries: [u32], entry: u64) -> [u8] {
+    let start = ref_entries[entry * REF_INTS + REF_OFFSET].to_u64()
+    refs[start..start + ref_entries[entry * REF_INTS + REF_LEN].to_u64()]
+}
+
+/// The row of a hash, `BAD_INPUT` when it is malformed, or `OUT_OF_RANGE` when its commit is not loaded.
+priv fn find_row(hex: [u8], st: [u64], keys: [u8], table: [u32], node_of_hash: [i32]) -> i64 {
+    let raw: [u8; 32] = [0; 32]
+    let width = decode_hash(hex, mut raw)
+    if width == 0 || (st[ST_HASH_BYTES] != 0 && width != st[ST_HASH_BYTES]) {
+        return BAD_INPUT
+    }
+    // The table is junk until the first commit goes in.
+    if st[ST_HASHES] == 0 {
+        return OUT_OF_RANGE
+    }
+    let slot = find_slot(raw[..width], keys, table)
+    if slot == table.len() || table[slot] == 0 || table[slot].to_u64() > node_of_hash.len() {
+        return OUT_OF_RANGE
+    }
+    let node = node_of_hash[table[slot].to_u64() - 1]
+    if node < 0 { OUT_OF_RANGE } else { node.to_i64() }
+}
+
+priv fn classify(name: [u8]) -> RefKind {
+    if starts_with(name, b"refs/heads/") {
+        let short = name[11..]
+        let is_main = short == b"master" || short == b"main"
+        RefKind { rank: if is_main { RANK_MAIN } else { RANK_LOCAL }, prefix: 11 }
+    } else if starts_with(name, b"refs/remotes/") {
+        let short = name[13..]
+        let is_main = short == b"origin/master" || short == b"origin/main"
+        RefKind { rank: if is_main { RANK_REMOTE_MAIN } else { RANK_REMOTE }, prefix: 13 }
+    } else if starts_with(name, b"refs/tags/") {
+        RefKind { rank: RANK_TAG, prefix: 10 }
+    } else if starts_with(name, b"HEAD") {
+        RefKind { rank: RANK_HEAD, prefix: 0 }
+    } else {
+        RefKind { rank: RANK_OTHER, prefix: 0 }
+    }
+}
+
+priv fn starts_with(name: [u8], prefix: [u8]) -> bool {
+    name.len() >= prefix.len() && name[..prefix.len()] == prefix
+}
+
+/// A stable merge sort of entry indexes. `scratch` needs as many elements as `order`.
+priv fn sort_refs(refs: [u8], ref_entries: [u32], by_row: bool, mut order: [u32], mut scratch: [u32]) {
+    let width: u64 = 1
+    while width < order.len() {
+        let low: u64 = 0
+        while order.len() - low > width {
+            let high = std.num.min(low + 2 * width, order.len())
+            merge_refs(refs, ref_entries, by_row, width, mut order[low..high], mut scratch)
+            low = high
+        }
+        width *= 2
+    }
+}
+
+/// Comparing a name can cost its whole length, so this looks for runs in doubling steps and a long name meets few others.
+priv fn merge_refs(
+    refs: [u8],
+    ref_entries: [u32],
+    by_row: bool,
+    middle: u64,
+    mut order: [u32],
+    mut scratch: [u32]
+) {
+    for i in 0..middle {
+        scratch[i] = order[i]
+    }
+    let left: u64 = 0
+    let right = middle
+    let at: u64 = 0
+    while left < middle && right < order.len() {
+        let smaller = count_before(refs, ref_entries, by_row, order[right..], scratch[left], false)
+        for _ in 0..smaller {
+            order[at] = order[right]
+            at += 1
+            right += 1
+        }
+        if right == order.len() {
+            break
+        }
+        let not_larger = count_before(refs, ref_entries, by_row, scratch[left..middle], order[right], true)
+        for _ in 0..not_larger {
+            order[at] = scratch[left]
+            at += 1
+            left += 1
+        }
+    }
+    while left < middle {
+        order[at] = scratch[left]
+        at += 1
+        left += 1
+    }
+}
+
+/// How many entries at the start of a sorted run go before `pivot`. With `or_equal`, equal ones count too.
+priv fn count_before(
+    refs: [u8],
+    ref_entries: [u32],
+    by_row: bool,
+    run: [u32],
+    pivot: u32,
+    or_equal: bool
+) -> u64 {
+    let low: u64 = 0
+    let high: u64 = 1
+    while high <= run.len() && goes_before(refs, ref_entries, by_row, run[high - 1], pivot, or_equal) {
+        low = high
+        high *= 2
+    }
+    high = std.num.min(high - 1, run.len())
+    while low < high {
+        let middle = low + (high - low) / 2
+        if goes_before(refs, ref_entries, by_row, run[middle], pivot, or_equal) {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    low
+}
+
+priv fn goes_before(refs: [u8], ref_entries: [u32], by_row: bool, a: u32, b: u32, or_equal: bool) -> bool {
+    match compare_refs(refs, ref_entries, by_row, a.to_u64(), b.to_u64()) {
+        .Less => true
+        .Equal => or_equal
+        .Greater => false
+    }
+}
+
+priv fn compare_refs(refs: [u8], ref_entries: [u32], by_row: bool, a: u64, b: u64) -> Ordering {
+    let left = a * REF_INTS
+    let right = b * REF_INTS
+    if by_row && ref_entries[left] != ref_entries[right] {
+        return ref_entries[left].cmp(ref_entries[right])
+    }
+    if ref_entries[left + REF_RANK] != ref_entries[right + REF_RANK] {
+        return ref_entries[left + REF_RANK].cmp(ref_entries[right + REF_RANK])
+    }
+    compare_names(name_of(refs, ref_entries, a), name_of(refs, ref_entries, b))
+}
+
+/// Moves entry `order[i]` to place `i`, and leaves `order` as 0, 1, 2 and so on.
+priv fn apply_order(mut ref_entries: [u32], mut order: [u32]) {
+    let held: [u32; 5] = [0; 5]
+    for start in 0..order.len() {
+        for i in 0..REF_INTS {
+            held[i] = ref_entries[start * REF_INTS + i]
+        }
+        let hole = start
+        while order[hole].to_u64() != start {
+            let from = order[hole].to_u64()
+            for i in 0..REF_INTS {
+                ref_entries[hole * REF_INTS + i] = ref_entries[from * REF_INTS + i]
+            }
+            order[hole] = hole.to_u32()
+            hole = from
+        }
+        order[hole] = hole.to_u32()
+        for i in 0..REF_INTS {
+            ref_entries[hole * REF_INTS + i] = held[i]
+        }
+    }
+}
+
+priv fn compare_names(a: [u8], b: [u8]) -> Ordering {
+    let order = compare_natural(a, b, true)
+    if order == .Equal { compare_natural(a, b, false) } else { order }
+}
+
+priv fn compare_natural(a: [u8], b: [u8], ignore_case: bool) -> Ordering {
+    let left = Cursor { at: 0, low: 0 }
+    let right = Cursor { at: 0, low: 0 }
+    while has_unit(a, left) && has_unit(b, right) {
+        if starts_number(a, left) && starts_number(b, right) {
+            let x = number_at(a, left.at)
+            let y = number_at(b, right.at)
+            let order = compare_numbers(a, left.at, x, b, right.at, y)
+            if order != .Equal {
+                return order
+            }
+            left.at = x.end
+            right.at = y.end
+        } else {
+            let order = compare_units(next_unit(a, mut left), next_unit(b, mut right), ignore_case)
+            if order != .Equal {
+                return order
+            }
+        }
+    }
+    if has_unit(a, left) {
+        .Greater
+    } else if has_unit(b, right) {
+        .Less
+    } else {
+        .Equal
+    }
+}
+
+priv fn starts_number(name: [u8], cursor: Cursor) -> bool {
+    cursor.low == 0 && (name[cursor.at] == ' ' || is_digit(name[cursor.at]))
+}
+
+priv fn is_digit(byte: u8) -> bool {
+    byte >= '0' && byte <= '9'
+}
+
+/// Where the digits after any spaces and zeros start and end.
+priv fn number_at(name: [u8], from: u64) -> NumberSpan {
+    let first = skip_spaces(name, from)
+    while first < name.len() && name[first] == '0' {
+        first += 1
+    }
+    let end = first
+    while end < name.len() && is_digit(name[end]) {
+        end += 1
+    }
+    NumberSpan { first, end }
+}
+
+priv fn compare_numbers(a: [u8], a_from: u64, x: NumberSpan, b: [u8], b_from: u64, y: NumberSpan) -> Ordering {
+    let digits = (x.end - x.first).cmp(y.end - y.first)
+    if digits != .Equal {
+        return digits
+    }
+    let value = compare_bytes(a[x.first..x.end], b[y.first..y.end])
+    if value != .Equal {
+        return value
+    }
+    let width = (x.end - a_from).cmp(y.end - b_from)
+    if width != .Equal {
+        return width
+    }
+    compare_bytes(a[a_from..x.first], b[b_from..y.first])
+}
+
+/// Both slices have the same length.
+priv fn compare_bytes(a: [u8], b: [u8]) -> Ordering {
+    for i in 0..a.len() {
+        if a[i] != b[i] {
+            return a[i].cmp(b[i])
+        }
+    }
+    .Equal
+}
+
+priv fn compare_units(a: u32, b: u32, ignore_case: bool) -> Ordering {
+    if a == ' ' && b > ' ' && b < '0' {
+        return .Greater
+    }
+    if b == ' ' && a > ' ' && a < '0' {
+        return .Less
+    }
+    if a == b || !ignore_case { a.cmp(b) } else { fold_case(a).cmp(fold_case(b)) }
+}
+
+priv fn fold_case(unit: u32) -> u32 {
+    if unit < 0x80 {
+        return if unit >= 'A' && unit <= 'Z' { unit + 32 } else { unit }
+    }
+    if unit >= 0xD800 && unit <= 0xDFFF {
+        return unit
+    }
+    std.text.lower_char(std.text.upper_char(std.text.Char(unit)))
+}
+
+priv fn has_unit(name: [u8], cursor: Cursor) -> bool {
+    cursor.low != 0 || cursor.at < name.len()
+}
+
+priv fn next_unit(name: [u8], mut cursor: Cursor) -> u32 {
+    if cursor.low != 0 {
+        let low = cursor.low
+        cursor.low = 0
+        return low
+    }
+    let next = decode_utf8(name, cursor.at)
+    cursor.at += next.size
+    if next.code < 0x10000 {
+        return next.code
+    }
+    let rest = next.code - 0x10000
+    cursor.low = 0xDC00 + (rest & 0x3FF)
+    0xD800 + (rest >> 10)
+}
+
+/// Malformed bytes become U+FFFD in the same steps as in Java, because a colour is the hash of the result.
+priv fn decode_utf8(name: [u8], at: u64) -> Decoded {
+    let lead = name[at].to_u32()
+    if lead < 0x80 {
+        return Decoded { code: lead, size: 1 }
+    }
+    if lead < 0xC2 || lead > 0xF4 {
+        return Decoded { code: REPLACEMENT, size: 1 }
+    }
+    let size: u64 = if lead < 0xE0 { 2 } else if lead < 0xF0 { 3 } else { 4 }
+    let code = lead & (0x7F >> size.to_u32())
+    for i in 1..size {
+        if at + i >= name.len() || !continues(lead, i, name[at + i]) {
+            return Decoded { code: REPLACEMENT, size: i }
+        }
+        code = code * 64 + (name[at + i] & 0x3F).to_u32()
+    }
+    if code >= 0xD800 && code <= 0xDFFF {
+        return Decoded { code: REPLACEMENT, size }
+    }
+    Decoded { code, size }
+}
+
+priv fn continues(lead: u32, place: u64, byte: u8) -> bool {
+    let low: u8 = if place == 1 && lead == 0xE0 {
+        0xA0
+    } else if place == 1 && lead == 0xF0 {
+        0x90
+    } else {
+        0x80
+    }
+    let high: u8 = if place == 1 && lead == 0xF4 { 0x8F } else { 0xBF }
+    byte >= low && byte <= high
+}

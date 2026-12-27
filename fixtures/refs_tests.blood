@@ -1,0 +1,244 @@
+namespace fixtures
+
+// A log line per row, with one letter or digit for each hash. The parent 9 is not loaded.
+const HISTORY: str = "a 9 c
+b 8 d
+c 7 d 1
+d 6 f
+1 5 e
+e 4 f
+f 3 9
+2 2
+"
+
+const REFS: str = "a HEAD
+a refs/heads/main
+b refs/heads/dev
+d refs/tags/v1
+e refs/remotes/origin/topic
+9 refs/heads/gone
+"
+
+const TOPIC: i32 = 714722566
+const MAIN: i32 = 3343801
+const DEV: i32 = 99349
+
+// Repeats every field but the second one 40 times, which turns a letter into a hash.
+priv fn widen(text: str) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        let place: u64 = 0
+        for field in line.split(" ") {
+            if place > 0 {
+                out.push(" ")
+            }
+            let times: u64 = if place == 1 { 1 } else { 40 }
+            for _ in 0..times {
+                out.push(field)
+            }
+            place += 1
+        }
+        out.push("\n")
+    }
+    out
+}
+
+@derive(Copy)
+priv struct ColoredLine {
+    up: i32
+    down: i32
+    color: i32
+}
+
+test "refs give a small history its lanes, heads and colour numbers" {
+    let n: u64 = 8
+    let st: [u64; 8] = [0; 8]
+    let keys: Vec<u8> = Vec.filled(1280, 255)
+    let table: Vec<u32> = Vec.filled(64, 3)
+    let node_of_hash: Vec<i32> = Vec.filled(32, 77)
+    let hash_of_row: Vec<u32> = Vec.filled(n, 99)
+    let time: Vec<i64> = Vec.filled(n, 99)
+    let parent_start: Vec<u32> = Vec.filled(n + 1, 99)
+    let parents: Vec<i32> = Vec.filled(16, 99)
+    assert core.parse_chunk(
+        widen(HISTORY),
+        mut st,
+        mut keys,
+        mut table,
+        mut node_of_hash,
+        mut hash_of_row,
+        mut time,
+        mut parent_start,
+        mut parents
+    ) == 8
+
+    let not_loaded: [u32; 1] = [99]
+    assert core.resolve_parents(mut st, mut node_of_hash, mut parent_start, mut parents, mut not_loaded) == 1
+    let edges = core.count_edges(st, parent_start, parents)
+    assert edges == 15
+    let edge_start: Vec<u32> = Vec.filled(n + 1, 99)
+    let edge_node: Vec<i32> = Vec.filled(15, 99)
+    let edge_kind: Vec<u8> = Vec.filled(15, 99)
+    assert core.build_graph(mut st, parent_start, parents, mut edge_start, mut edge_node, mut edge_kind) == edges
+    let graph_heads: [u32; 8] = [99; 8]
+    assert core.find_heads(n, edge_start, edge_node, edge_kind, mut graph_heads) == 3
+    assert graph_heads[..3] == [0, 1, 7]
+
+    let refs = widen(REFS)
+    let ref_entries: [u32; 30] = [99; 30]
+    assert core.parse_refs(refs, mut st, keys, table, node_of_hash, mut ref_entries) == 5
+    let sorted: [u32; 8] = [99; 8]
+    let scratch: [u32; 5] = [99; 5]
+    let need: [u64; 2] = [99, 99]
+    assert core.order_heads(refs, mut ref_entries, 5, graph_heads[..3], mut sorted, mut scratch, mut need) == 4
+    assert sorted[..4] == [5, 0, 1, 7]
+
+    let lanes: [u32; 8] = [99; 8]
+    let head_nodes: [u32; 4] = [99; 4]
+    let head_layout: [u32; 4] = [99; 4]
+    let stack: [u32; 8] = [99; 8]
+    assert core.build_layout(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        sorted[..4],
+        mut lanes,
+        mut head_nodes,
+        mut head_layout,
+        mut stack
+    ) == 4
+    assert lanes == [2, 4, 2, 2, 3, 1, 1, 5]
+    assert head_nodes == [5, 0, 1, 7]
+    assert head_layout == [1, 2, 4, 5]
+    let head_color: [i32; 4] = [99; 4]
+    assert core.color_heads(refs, ref_entries, 5, head_nodes, mut head_color) == 0
+    assert head_color == [TOPIC, MAIN, DEV, 0]
+
+    let row_scratch: Vec<i32> = Vec.filled(4000, 99)
+    let packed: Vec<i32> = Vec.filled(1000, 99)
+    let words = core.gen_rows(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        lanes,
+        0,
+        n,
+        1000,
+        250,
+        30,
+        mut row_scratch,
+        mut packed,
+        mut need
+    )
+    assert words > 0
+    assert core.color_rows(mut packed, words.to_u64(), lanes, head_nodes, head_layout, head_color) == 0
+
+    let row_head: [i32; 8] = [0, 1, 0, 0, 0, 5, 5, 7]
+    let row_color: [i32; 8] = [MAIN, DEV, MAIN, MAIN, 3, TOPIC, TOPIC, 0]
+    // Lane 3 has no head of its own, so its colour is the lane number.
+    let lines: Vec<ColoredLine> = [
+        ColoredLine { up: 0, down: 2, color: MAIN }
+        ColoredLine { up: 1, down: 3, color: DEV }
+        ColoredLine { up: 2, down: 3, color: MAIN }
+        ColoredLine { up: 2, down: 4, color: 3 }
+        ColoredLine { up: 3, down: 6, color: MAIN }
+        ColoredLine { up: 4, down: 5, color: 3 }
+        ColoredLine { up: 5, down: 6, color: TOPIC }
+        ColoredLine { up: 6, down: core.NONE, color: TOPIC }
+    ]
+    let seen: [u64; 8] = [0; 8]
+    let at: u64 = 0
+    for row in 0..n {
+        assert packed[at] == row.to_i32()
+        assert packed[at + 1] == row_head[row]
+        let count = packed[at + 2].to_u64()
+        at += 3
+        for _ in 0..count {
+            let color = packed[at + 3]
+            if packed[at] & core.FLAG_LINE == 0 {
+                assert color == row_color[row]
+            } else {
+                let matches: u64 = 0
+                for i in 0..8u64 {
+                    if lines[i].up == packed[at + 4] && lines[i].down == packed[at + 5] {
+                        assert color == lines[i].color
+                        seen[i] += 1
+                        matches += 1
+                    }
+                }
+                assert matches == 1
+            }
+            at += 8
+        }
+    }
+    assert at == words.to_u64()
+    for count in seen {
+        assert count > 0
+    }
+}
+
+priv struct ManyRefs {
+    refs: Vec<u8>
+    entries: Vec<u32>
+}
+
+// Ref `i` is on row `99999 - i` and its name is the 6 digits of its row.
+priv fn new_many_refs() -> ManyRefs {
+    let many = ManyRefs { refs: Vec.filled(1600000, '0'), entries: [] }
+    for i in 0..100000u64 {
+        let row = 99999 - i
+        let rest = row
+        for place in 0..6u64 {
+            many.refs[i * 6 + 5 - place] = '0' + (rest % 10).to_u8()
+            rest /= 10
+        }
+        for value in [row.to_u32(), 3, (i * 6).to_u32(), 6, 1] {
+            many.entries.push(value)
+        }
+    }
+    many
+}
+
+priv fn order_many(mut many: ManyRefs) -> Vec<u32> {
+    let sorted: Vec<u32> = Vec.filled(100001, 99)
+    let scratch: Vec<u32> = Vec.filled(100000, 99)
+    let need: [u64; 2] = [0, 0]
+    let count = core.order_heads(many.refs, mut many.entries, 100000, [0], mut sorted, mut scratch, mut need)
+    assert count >= 0
+    [sorted[i] for i in 0..count.to_u64()]
+}
+
+test "order_heads sorts 100000 branches on as many commits" {
+    let many = new_many_refs()
+    let sorted = order_many(mut many)
+    assert sorted.len() == 100000
+    for row in 0..100000u64 {
+        assert sorted[row] == row.to_u32()
+        assert many.entries[row * 5] == row.to_u32()
+    }
+    let head_color: Vec<i32> = Vec.filled(100000, 99)
+    assert core.color_heads(many.refs, many.entries, 100000, sorted, mut head_color) == 0
+}
+
+test "order_heads takes 100000 refs with one name on one commit" {
+    let many = new_many_refs()
+    for i in 0..100000u64 {
+        many.entries[i * 5] = 0
+        many.entries[i * 5 + 2] = 0
+    }
+    assert order_many(mut many) == [0]
+}
+
+test "order_heads compares a very long name with few of 100000 short ones" {
+    let many = new_many_refs()
+    // 999995 zeros and 50000 make a name that sorts right after the short name for 50000.
+    many.refs[1599995] = '5'
+    many.entries[2] = 600000
+    many.entries[3] = 1000000
+    let sorted = order_many(mut many)
+    assert sorted.len() == 100000
+    assert sorted[50000..50003] == [50000, 99999, 50001]
+    assert sorted[99999] == 99998
+}
