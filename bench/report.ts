@@ -40,6 +40,8 @@ const NOTES = `What the numbers include
   CPU time       The time that all threads of the process ran. Wall time also counts waiting for a free core.
   Peak memory    The most memory the system gave the process, as the system reports it. All three hold the whole
                  input. Node itself is in two of them, so compare each one with the row for its input alone.
+  Cold start     Compile is new WebAssembly.Module with the bytes of graph.wasm in memory. Start makes the instance, its
+                 memory and an empty graph. V8 compiles most functions at their first call, which is in the first load.
 `
 
 export function report(records: Records, machine: Machine, measured: Measured): string {

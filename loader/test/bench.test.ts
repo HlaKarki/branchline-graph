@@ -40,6 +40,11 @@ test('measures a made-up history, and the three engines agree', async () => {
   for (const text of ['Native Blood', 'WebAssembly', 'TypeScript', 'rows(0, 2000)', 'Load average', 'Peak memory']) {
     expect(out).toContain(text)
   }
+  const [numbers = '', notes = ''] = out.split('What the numbers include\n')
+  for (const name of ['Parse', 'Build', 'Lane order', 'rows(0, 2000)', 'First load', 'CPU time', 'Peak memory', 'Cold start']) {
+    expect(numbers).toContain(name)
+    expect(notes).toContain(`  ${name}  `)
+  }
   expect(out).toMatch(/^Commits +3,000$/m)
   expect(out).toMatch(/^Head commit +[0-9a-f]{40}$/m)
   expect(out).toMatch(/^Lane checksum +\d+$/m)
