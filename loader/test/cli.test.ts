@@ -293,6 +293,13 @@ describe('help', () => {
     expect(line?.trim()).toBe('auto ignores FORCE_COLOR, so pass --color always or --color never to choose')
   })
 
+  test('starts every description in the same column', async () => {
+    const { out } = await run([...node, '--help'], 'ignore')
+    const options = out.split('\n').filter((text) => /^ {2}--| FORCE_COLOR/.test(text))
+    expect(options.length).toBe(6)
+    expect(new Set(options.map((text) => text.search(/(?<= {2})[^ -]/))).size).toBe(1)
+  })
+
   test('shows a git for-each-ref line that gives the commit of an annotated tag', async () => {
     const { out } = await run([...node, '--help'], 'ignore')
     const line = out.split('\n').find((text) => text.includes('git for-each-ref'))!.trim().replace(/ > \S+$/, '')
