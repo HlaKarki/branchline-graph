@@ -1,4 +1,7 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils.java,impl/permanent/{GraphLayoutBuilderTest.java,GraphLayoutBuilderHeadOrderTest.kt}} at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2022 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2014 JetBrains s.r.o.
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils.java,impl/permanent/{GraphLayoutBuilderTest.java,GraphLayoutBuilderHeadOrderTest.kt}} at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
 namespace fixtures
 
 const LINEAR: str = "0_U|-1_U\n1_U|-2_U\n2_U|-3_U\n3_U|-"

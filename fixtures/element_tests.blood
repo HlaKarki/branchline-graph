@@ -1,4 +1,5 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/print/PrintElementGeneratorTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/print/PrintElementGeneratorTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
 namespace fixtures
 
 const USUAL_LIMITS: core.LineLimits = core.LineLimits { long_edge: 7, visible_part: 2, arrow_edge: 10 }

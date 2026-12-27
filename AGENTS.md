@@ -21,7 +21,7 @@ Set `BLOOD_CC` to your Clang and `BLOOD_WASM_LD` to your `wasm-ld` if Blood does
 - Each `core` and `draw` function that an export calls has a test that runs it through a private wrapper marked `@budget(max_heap_allocs: 0)`.
 - `wasm/exports.blood` holds one thin wrapper per function and no logic.
 - Bad input returns an error code. An export never traps on input bytes.
-- A comment states a constraint or a reason that the code cannot show, in one line. Write no other comments. A file ported from JetBrains starts with one line that names its original path and commit.
+- A comment states a constraint or a reason that the code cannot show, in one line. Write no other comments. A file ported from JetBrains starts with the copyright notices of its original files, word for word and each one once. The next line names the original paths and the commit, and says that the file was translated and changed.
 
 ## Commits
 

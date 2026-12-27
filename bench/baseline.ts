@@ -1,4 +1,5 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/permanent/{PermanentLinearGraphBuilder.java,GraphLayoutBuilder.kt,DuplicateParentFixer.java} at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/permanent/{PermanentLinearGraphBuilder.java,GraphLayoutBuilder.kt,DuplicateParentFixer.java} at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to TypeScript and changed.
 import { EDGE_NOT_LOADED } from '../loader/dist/core.js'
 
 /** Commits in the order of the log. A hash has a number, in order of first sight. */

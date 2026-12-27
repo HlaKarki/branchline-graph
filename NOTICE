@@ -9,6 +9,27 @@ Copyright 2000-2026 JetBrains s.r.o. and contributors
 Repository: https://github.com/JetBrains/intellij-community
 Commit: e1b5653ac017b94f518479abd5c943349709fc6b
 
+The code and the test histories come from these parts of that repository:
+
+  platform/vcs-log/graph
+    The graph builder, the lane order, the row generator, the colours and
+    some of the tests, with their data.
+  platform/vcs-log/impl
+    The colours and the order of the branch tips.
+  plugins/git4idea/backend
+    The order of the branches and tags of Git.
+  platform/util/base
+    The natural order of names, from NaturalComparator.java.
+
+Some of the original files name their authors:
+
+  NaturalComparator.java: Bas Leijdekkers
+  GitRefManager.kt: Kirill Likhodedov
+  DefaultColorGenerator.kt and CommitParser.java: erokhins
+
+Each translated file starts with the copyright notices of its original files
+and names their paths.
+
 The NOTICE file of that repository reads:
 
 This software includes code from IntelliJ IDEA

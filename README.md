@@ -406,6 +406,6 @@ These have not run:
 
 Copyright 2026 Hla Htun. The licence is Apache 2.0, in `LICENSE`.
 
-This is a port of the commit graph code of the [IntelliJ Platform](https://github.com/JetBrains/intellij-community), copyright JetBrains s.r.o. and contributors, also under Apache 2.0. The graph builder, the lane order, the row generator, the order of branch names and the colours come from it. So do the test histories in `fixtures/data` and some of the tests. Each ported file names its original file and commit in its first line, and `NOTICE` has the full credit.
+This is a port of the commit graph code of the [IntelliJ Platform](https://github.com/JetBrains/intellij-community), copyright JetBrains s.r.o. and contributors, also under Apache 2.0. The graph builder, the lane order, the row generator, the order of branch names and the colours come from it. So do the test histories in `fixtures/data` and some of the tests. Each ported file starts with the copyright notices of its original files, then their paths and the commit. `NOTICE` has the full credit.
 
 This is not a JetBrains product, and JetBrains does not endorse it.

@@ -1,4 +1,5 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/permanent/GraphBuilderTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2016 JetBrains s.r.o.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/permanent/GraphBuilderTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
 namespace fixtures
 
 priv fn build_commits(commits: CommitFixture) -> GraphFixture {

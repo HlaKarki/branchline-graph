@@ -1,4 +1,5 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/impl/shared/src/com/intellij/vcs/log/graph/DefaultColorGenerator.kt at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/impl/shared/src/com/intellij/vcs/log/graph/DefaultColorGenerator.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to TypeScript and changed.
 
 import { outOfRange } from './check.js'
 

@@ -1,4 +1,7 @@
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils.java,impl/permanent/{GraphBuilderTest.kt,GraphLayoutBuilderTest.java}} at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2022 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2016 JetBrains s.r.o.
+// Copyright 2000-2014 JetBrains s.r.o.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/{GraphStrUtils.java,impl/permanent/{GraphBuilderTest.kt,GraphLayoutBuilderTest.java}} at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to TypeScript and changed.
 import { describe, expect, spyOn, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import type { WasmArray } from '../loader/dist/array.js'

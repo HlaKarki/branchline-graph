@@ -1,4 +1,8 @@
-// Ported from JetBrains intellij-community, plugins/git4idea/backend/src/{log/GitRefManager.kt,history/GitLogUtil.java}, platform/vcs-log/impl/src/com/intellij/vcs/log/graph/HeadCommitsComparator.java and platform/util/base/src/com/intellij/openapi/util/text/NaturalComparator.java at e1b5653ac017b94f518479abd5c943349709fc6b.
+// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2025 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2022 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, plugins/git4idea/backend/src/{log/GitRefManager.kt,history/GitLogUtil.java}, platform/vcs-log/impl/src/com/intellij/vcs/log/graph/HeadCommitsComparator.java and platform/util/base/src/com/intellij/openapi/util/text/NaturalComparator.java at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
 namespace core
 
 /// A ref entry is `row, rank, name offset, name length, is branch`.
