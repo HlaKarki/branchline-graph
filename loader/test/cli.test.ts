@@ -178,6 +178,49 @@ test('both commands take the value of a flag after a space or after an equals si
   }
 })
 
+describe('a graph that is very wide', () => {
+  const MAX_COLUMNS = 2000
+
+  /** Row 2 has `columns` columns, and the line at its right end moves to the first column on the way to row 3. */
+  const wideLog = (columns: number, times = 1): Blob => {
+    let used = 0
+    const next = (): string => hashOf(++used)
+    const lines = Array.from({ length: times }, () => {
+      const [tip, side, base] = [next(), next(), next()]
+      const missing = Array.from({ length: columns - 1 }, next)
+      return `${tip} 3 ${missing.join(' ')}\n${side} 2 ${base}\n${base} 1\n`
+    })
+    return new Blob(lines)
+  }
+
+  test('stops both commands before they draw a row that is wider than the limit', async () => {
+    for (const cmd of [node, native]) {
+      for (const columns of [MAX_COLUMNS + 1, 20_000]) {
+        const err = `Row 2 is ${columns} columns wide, and draw stops at 2000. You can draw the rows above it with --max-count 1.\n`
+        expect(await run([...cmd, 'draw'], wideLog(columns))).toEqual({ code: 1, out: '', err })
+        expect(await run([...cmd, 'draw', '--max-count', '1'], wideLog(columns))).toMatchObject({ code: 0, err: '' })
+      }
+    }
+  })
+
+  test('draws up to the limit, in memory that does not grow with the number of wide rows', async () => {
+    const texts: string[] = []
+    for (const cmd of [node, native]) {
+      const peaks: number[] = []
+      for (const times of [1, 20]) {
+        const child = Bun.spawn([...cmd, 'draw'], { stdin: wideLog(MAX_COLUMNS, times), stdout: 'pipe', stderr: 'pipe', env, ...LIMIT })
+        const [out, err] = await Promise.all([child.stdout, child.stderr].map((stream) => new Response(stream).text()))
+        expect({ code: await child.exited, err }).toEqual({ code: 0, err: '' })
+        texts.push(out!)
+        peaks.push(child.resourceUsage()!.maxRSS)
+      }
+      expect(peaks[1]!).toBeLessThan(4 * peaks[0]!)
+    }
+    expect(texts[2] === texts[0] && texts[3] === texts[1]).toBe(true)
+    expect(Math.max(...texts[0]!.split('\n').map((line) => line.length))).toBeGreaterThanOrEqual(2 * MAX_COLUMNS - 1)
+  })
+})
+
 describe('refs', () => {
   test('of commits that are not in the input are left out', async () => {
     const args = ['draw', '--refs', golden('long.refs')]

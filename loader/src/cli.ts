@@ -2,7 +2,7 @@
 import { fstatSync, readFileSync } from 'node:fs'
 import { isatty } from 'node:tty'
 import { colorOf } from './color.js'
-import { CELL_INTS } from './core.js'
+import { CELL_INTS, ELEMENT_COLUMN, ELEMENT_INTS, ROW_COUNT, ROW_INTS } from './core.js'
 import { Graph } from './graph.js'
 import { COLOR_MODES, colorBits, paletteIndex, type ColorBits, type ColorMode } from './terminal.js'
 import { textLines } from './text.js'
@@ -37,6 +37,9 @@ const NO_INPUT = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw`
 const DRAW_FLAGS = 'draw accepts --refs <file>, --max-count <n>, --color auto|always|never.'
 
 const BATCH_ROWS = 512
+// A line that crosses a row takes up to one text line per column, so the text grows with the square of the width.
+// The widest row of the Linux kernel has 536 columns.
+const MAX_COLUMNS = 2000
 const SHORT_HASH = 7
 const DEFAULT_COLOR = '\x1b[39m'
 
@@ -104,17 +107,42 @@ async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<v
   const bits = colorBits(color, terminalDepth())
   const view = graph.view()
   const rows = Math.min(maxCount, view.rowCount)
-  for (let start = 0; start < rows; start += BATCH_ROWS) {
-    let text = ''
-    for (const { commit, cells } of textLines(view.draw(start, Math.min(BATCH_ROWS, rows - start)))) {
-      text += bits === 0 ? plainText(cells) : coloredText(cells, bits)
-      if (commit !== undefined) text += `  ${graph.hashOf(commit)!.slice(0, SHORT_HASH)}`
-      const names = commit === undefined ? undefined : labels.get(commit)
-      if (names) text += ` (${names.join(', ')})`
-      text += '\n'
+  for (let start = 0; start < rows; ) {
+    const end = Math.min(start + BATCH_ROWS, rows)
+    const step = rowsAtOnce(widthOf(view.rows(start, end - start)))
+    for (; start < end; start += step) {
+      let text = ''
+      for (const { commit, cells } of textLines(view.draw(start, Math.min(step, end - start)))) {
+        text += bits === 0 ? plainText(cells) : coloredText(cells, bits)
+        if (commit !== undefined) text += `  ${graph.hashOf(commit)!.slice(0, SHORT_HASH)}`
+        const names = commit === undefined ? undefined : labels.get(commit)
+        if (names) text += ` (${names.join(', ')})`
+        text += '\n'
+      }
+      await write(text)
     }
-    await write(text)
+    start = end
   }
+}
+
+/** The number of columns of the widest row. A row that is too wide to draw is an error. */
+function widthOf(packed: Int32Array): number {
+  let widest = 0
+  for (let at = 0; at < packed.length; ) {
+    const row = packed[at]!
+    const end = at + ROW_INTS + packed[at + ROW_COUNT]! * ELEMENT_INTS
+    for (at += ROW_INTS; at < end; at += ELEMENT_INTS) widest = Math.max(widest, packed[at + ELEMENT_COLUMN]! + 1)
+    if (widest > MAX_COLUMNS) {
+      const problem = `Row ${row + 1} is ${widest} columns wide, and draw stops at ${MAX_COLUMNS}.`
+      throw new CommandError(`${problem} You can draw the rows above it with --max-count ${row}.`, 1)
+    }
+  }
+  return widest
+}
+
+/** How many rows of this width take no more memory than one row of the greatest width. */
+function rowsAtOnce(columns: number): number {
+  return Math.max(1, Math.floor(MAX_COLUMNS ** 2 / columns ** 2))
 }
 
 function terminalDepth(): number {

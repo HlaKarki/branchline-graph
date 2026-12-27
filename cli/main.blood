@@ -2,6 +2,8 @@ namespace cli
 
 priv const PIECE_BYTES: u64 = 1048576
 priv const BATCH_ROWS: u64 = 512
+// The Node command stops at the same width, and its tests compare the two messages.
+priv const MAX_COLUMNS: u64 = 2000
 priv const SHORT_HASH: u64 = 7
 priv const NO_INPUT: str = "No input. Run: git log --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw"
 priv const DRAW_FLAGS: str = "draw accepts --refs <file>, --max-count <n>."
@@ -126,15 +128,45 @@ priv fn draw_graph(
     let text = std.bytes.Bytes.new()
     let start: u64 = 0
     while start < rows {
-        let count = std.num.min(BATCH_ROWS, rows - start)
-        let above: u64 = if start == 0 { 0 } else { 1 }
-        let words = pack_rows(graph, start - above, count + above, mut canvas)?
-        let length = draw_packed(words, mut canvas)?
-        text.clear()
-        write_lines(graph, labels, canvas.cells[..length], above, mut text)?
-        std.sys.Stdio.write_out_no_sigpipe(text.view_of())?
-        start += count
+        let end = std.num.min(start + BATCH_ROWS, rows)
+        let batch_words = pack_rows(graph, start, end - start, mut canvas)?
+        let step = rows_at_once(width_of(canvas.packed[..batch_words])?)
+        while start < end {
+            let count = std.num.min(step, end - start)
+            let above: u64 = if start == 0 { 0 } else { 1 }
+            let words = pack_rows(graph, start - above, count + above, mut canvas)?
+            let length = draw_packed(words, mut canvas)?
+            text.clear()
+            write_lines(graph, labels, canvas.cells[..length], above, mut text)?
+            std.sys.Stdio.write_out_no_sigpipe(text.view_of())?
+            start += count
+        }
     }
+}
+
+/// The number of columns of the widest row. A row that is too wide to draw is an error.
+priv fn width_of(packed: [i32]) -> u64 fails { Failure } {
+    let widest: u64 = 0
+    let at: u64 = 0
+    while at < packed.len() {
+        let row = packed[at]
+        let end = at + core.ROW_INTS + packed[at + core.ROW_COUNT].to_u64() * core.ELEMENT_INTS
+        at += core.ROW_INTS
+        while at < end {
+            widest = std.num.max(widest, packed[at + core.ELEMENT_COLUMN].to_u64() + 1)
+            at += core.ELEMENT_INTS
+        }
+        if widest > MAX_COLUMNS {
+            let problem = "Row ${row + 1} is $widest columns wide, and draw stops at $MAX_COLUMNS."
+            fail Failure { message: "$problem You can draw the rows above it with --max-count $row.", exit_code: 1 }
+        }
+    }
+    widest
+}
+
+/// How many rows of this width take no more memory than one row of the greatest width.
+priv fn rows_at_once(columns: u64) -> u64 {
+    std.num.max(1, MAX_COLUMNS * MAX_COLUMNS / (columns * columns))
 }
 
 priv fn read_refs(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
