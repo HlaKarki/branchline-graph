@@ -334,7 +334,8 @@ priv fn parse_time(text: [u8]) -> Option<i64> {
         let digit = (text[i] - '0').to_i64()
         fits = fits && total >= (std.i64.MIN + digit) / 10
         if fits {
-            total = total * 10 - digit
+            // The check above proves that this product fits, and checking it again costs WebAssembly a 128 bit multiply.
+            total = total.wrapping_mul(10) - digit
         }
     }
     if !fits || (!negative && total == std.i64.MIN) {
