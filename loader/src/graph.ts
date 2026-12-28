@@ -15,7 +15,7 @@ import {
 } from './core.js'
 import { assertMade, Engine, type ArrayPart } from './engine.js'
 import { EngineError } from './errors.js'
-import { buildFilter, filterOf, type ViewOptions } from './filter.js'
+import { buildFilter, CommitSet, filterOf, headsOf, type ViewOptions } from './filter.js'
 import { View } from './view.js'
 import { packagedWasm } from './wasm.js'
 
@@ -152,9 +152,58 @@ export class Graph {
     }
   }
 
+  /** The commit numbers of the commits that name this commit as a parent, ascending. */
+  children(index: number): number[] {
+    this.#assertCommit('children', index)
+    const temporary = new ArrayGroup(this.#engine)
+    try {
+      const sized = {
+        output: temporary.make(Uint32Array),
+        scratch: temporary.make(Uint32Array),
+        need: temporary.make(BigUint64Array, 1),
+      }
+      const { edges } = this.#arrays
+      const count = this.#engine.callSized('bg_children', sized, ...edges, BigInt(index), sized.output, sized.need)
+      return Array.from(sized.output.values.subarray(0, count))
+    } finally {
+      temporary.free()
+    }
+  }
+
+  /**
+   * The commit numbers of the branches that contain this commit, ascending. A branch counts when it is HEAD,
+   * local or remote, and a tag does not count.
+   */
+  containingHeads(index: number): number[] {
+    this.#assertCommit('containingHeads', index)
+    const temporary = new ArrayGroup(this.#engine)
+    try {
+      const { edges, branchRows } = this.#arrays
+      const seen = temporary.make(Uint8Array, this.commitCount)
+      const out = temporary.make(Uint32Array, branchRows.length)
+      const count = this.#engine.callOrFail('bg_containing_heads', ...edges, branchRows, BigInt(index), seen, out)
+      return Array.from(out.values.subarray(0, count))
+    } finally {
+      temporary.free()
+    }
+  }
+
+  /** The commits that the heads contain, the heads included. It takes a byte of memory per commit until you free it. */
+  reachableFrom(heads: readonly number[]): CommitSet {
+    this.#engine.assertLive()
+    return CommitSet.reachableFrom(this.#engine, this.#arrays, headsOf(heads, this.commitCount))
+  }
+
   /** Gives the memory back. Later calls on the graph or its views throw `EngineFailed`, except another `free`. */
   free(): void {
     this.#engine.drop()
+  }
+
+  #assertCommit(call: string, index: number): void {
+    this.#engine.assertLive()
+    if (!isCount(index) || index >= this.commitCount) {
+      throw outOfRange(`${call} takes a commit number of this graph`, index)
+    }
   }
 }
 

@@ -26,8 +26,8 @@ const TEXTS = ['LICENSE', 'NOTICE', 'README.md']
 
 /** A program that uses every export of the package. */
 const CONSUMER = `
-import { EngineError, Graph, GraphLoader, View, colorOf, unpackRows } from 'branchline-graph'
-import type { BeginOptions, Dot, ErrorCode, Line, Row, RowRange } from 'branchline-graph'
+import { CommitSet, EngineError, Graph, GraphLoader, View, colorOf, unpackRows } from 'branchline-graph'
+import type { BeginOptions, Dot, ErrorCode, Line, Row, RowRange, ViewOptions } from 'branchline-graph'
 
 declare const bytes: Uint8Array
 const options: BeginOptions = { wasm: bytes, maxBytes: 5, hashSeed: 5n }
@@ -42,6 +42,17 @@ const [dot, line]: [Dot | undefined, Line | undefined] = [rows[0]?.dot, rows[0]?
 const code: ErrorCode = new EngineError('BadRef', 'No ref').code
 export const results = [ranges, dot, line, code, colorOf(5)]
 
+const filters: ViewOptions = { heads: [0], matching: bytes, firstParent: true }
+const missing: number = graph.view(filters).missingCount
+const children: number[] = graph.children(0)
+const containing: number[] = graph.containingHeads(0)
+const set: CommitSet = graph.reachableFrom(containing)
+const [size, has]: [number, boolean] = [set.size, set.has(0)]
+set.free()
+export const questions = [missing, children, size, has]
+
+// @ts-expect-error
+new CommitSet()
 // @ts-expect-error
 new Graph()
 // @ts-expect-error

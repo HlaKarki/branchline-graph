@@ -177,7 +177,7 @@ describe('a filtered view', () => {
 })
 
 test('firstParent hides a merged branch with no ref, and follows first parents below a commit that a branch names', () => {
-  // Commit a merges b and c. Commit d is on the first parent line of c, and no ref names c.
+  // Commit a merges b and c, and d is the parent of c.
   const log = widen('a 4 b c\nb 3 e\nc 2 d\nd 1 e\ne 0\n')
   expect(commitsOf(load(log, widen('a refs/heads/main\n')).view({ firstParent: true }))).toEqual([0, 1, 4])
   const named = load(log, widen('a refs/heads/main\nc refs/heads/side\n'))

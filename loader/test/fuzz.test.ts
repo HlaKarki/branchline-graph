@@ -237,7 +237,7 @@ describe(`${INPUTS} seeded inputs`, () => {
   }, LIMIT_MS)
 })
 
-test('a freed view gives back every byte it took, and so does a view that a bad line stops', () => {
+test('a freed view and each commit question give back every byte they took, and so does a view that a bad line stops', () => {
   const allocs = spyOn(Engine.prototype, 'alloc')
   const frees = spyOn(Engine.prototype, 'free')
   const expectAllFreed = () => {
@@ -266,6 +266,17 @@ test('a freed view gives back every byte it took, and so does a view that a bad 
           view.rows(0, view.rowCount)
           expect(view.recommendedWidth).toBeGreaterThanOrEqual(0)
           view.free()
+          expectAllFreed()
+        }
+        const questions = [
+          () => graph.reachableFrom([0, 100]).free(),
+          () => graph.children(150),
+          () => graph.containingHeads(150),
+        ]
+        for (const ask of questions) {
+          allocs.mockClear()
+          frees.mockClear()
+          ask()
           expectAllFreed()
         }
         allocs.mockClear()

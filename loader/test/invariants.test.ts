@@ -11,13 +11,16 @@ import {
   NONE,
   ROW_COUNT,
   ROW_INTS,
+  STYLE_DASHED,
 } from '../src/core.js'
-import { Graph, unpackRows, type Line, type Row, type View } from '../src/index.js'
+import { Graph, unpackRows, type Line, type Row, type View, type ViewOptions } from '../src/index.js'
 import { Random, makeHistory } from './history.js'
 import { bytesOf, wasm } from './support.js'
 
 const HISTORIES = 200
 const MOST_COMMITS = 3000
+const FILTERED_HISTORIES = 60
+const MOST_FILTERED_COMMITS = 400
 const LIMIT_MS = 360_000
 
 interface Packed {
@@ -160,6 +163,136 @@ test(
         throw new Error(`Seed ${seed}, ${size} commits, ${step}: ${(cause as Error).message}`, { cause })
       }
     }
+  },
+  LIMIT_MS,
+)
+
+/** `start` and every commit that one of them contains. */
+function ancestorsOf(parents: readonly (readonly number[])[], start: Iterable<number>): Set<number> {
+  const found = new Set(start)
+  // A set that is read in order also visits what is added to it.
+  for (const commit of found) for (const parent of parents[commit]!) found.add(parent)
+  return found
+}
+
+/** Whether a walk down from `from` reaches `to` through one hidden commit or more, and through no other. */
+function joinsThroughHidden(
+  parents: readonly (readonly number[])[],
+  shown: Set<number>,
+  from: number,
+  to: number,
+): boolean {
+  const hidden = new Set(parents[from]!.filter((parent) => !shown.has(parent)))
+  for (const commit of hidden) {
+    for (const parent of parents[commit]!) {
+      if (parent === to) return true
+      if (!shown.has(parent)) hidden.add(parent)
+    }
+  }
+  return false
+}
+
+/** The view rows that each dashed line of a view joins. */
+function dashedLines({ words, starts }: Packed): [above: number, below: number][] {
+  const lines = new Map<string, [number, number]>()
+  for (let row = 0; row + 1 < starts.length; row++) {
+    for (let at = starts[row]! + ROW_INTS; at < starts[row + 1]!; at += ELEMENT_INTS) {
+      if ((words[at]! & FLAG_LINE) === 0 || (words[at]! & STYLE_DASHED) === 0) continue
+      const [up, down] = [words[at + ELEMENT_UP]!, words[at + ELEMENT_DOWN]!]
+      lines.set(`${up} ${down}`, [up, down])
+    }
+  }
+  return [...lines.values()]
+}
+
+test(
+  `filtered views of ${FILTERED_HISTORIES} histories connect, and hold what a walk over the parents finds`,
+  () => {
+    let dashed = 0
+    for (let seed = 0; seed < FILTERED_HISTORIES; seed++) {
+      const random = new Random(seed)
+      const { log, refs, hashes } = makeHistory(seed, 1 + random.below(MOST_FILTERED_COMMITS))
+      const commits = [...hashes.keys()]
+      const commitOf = new Map(hashes.map((hash, commit) => [hash, commit]))
+      const parents = log
+        .trimEnd()
+        .split('\n')
+        .map((line) => [...new Set(line.split(' ').slice(2).flatMap((parent) => commitOf.get(parent) ?? []))])
+      const firstParents = parents.map((own) => own.slice(0, 1))
+      const allRefs = `${refs}${hashes[random.below(hashes.length)]} HEAD\n`
+      const branches = allRefs.split('\n').flatMap((line) => {
+        const [hash = '', name = ''] = line.split(' ')
+        return /^(?:HEAD$|refs\/(?:heads|remotes)\/)/.test(name) ? [commitOf.get(hash)!] : []
+      })
+      const childless = new Set(commits)
+      for (const own of parents) for (const parent of own) childless.delete(parent)
+
+      let step = 'load'
+      try {
+        const loader = Graph.begin(0, { wasm, hashSeed: BigInt(seed) })
+        loader.push(bytesOf(log))
+        const graph = loader.finish(bytesOf(allRefs))
+
+        step = 'commit questions'
+        const contained = [...new Set(branches)].sort((a, b) => a - b)
+        const reach = contained.map((branch) => ancestorsOf(parents, [branch]))
+        expect(commits.map((commit) => graph.children(commit))).toEqual(
+          commits.map((commit) => commits.filter((child) => parents[child]!.includes(commit))),
+        )
+        expect(commits.map((commit) => graph.containingHeads(commit))).toEqual(
+          commits.map((commit) => contained.filter((_, i) => reach[i]!.has(commit))),
+        )
+
+        const heads = Array.from({ length: 1 + random.below(3) }, () => random.below(hashes.length))
+        const rate = 1 + random.below(8)
+        const matched = new Set(commits.filter(() => random.below(rate) === 0))
+        const matching = bytesOf([...matched].map((commit) => hashes[commit]).join('\n'))
+        const set = graph.reachableFrom(heads)
+        const reached = ancestorsOf(parents, heads)
+        expect(commits.filter((commit) => set.has(commit))).toEqual(commits.filter((commit) => reached.has(commit)))
+        expect(set.size).toBe(reached.size)
+
+        const filters: ViewOptions[] = [
+          { heads },
+          { matching },
+          { firstParent: true },
+          { heads, firstParent: true },
+          { matching, firstParent: true },
+          { heads, matching },
+          { heads, matching, firstParent: true },
+        ]
+        for (const [i, options] of filters.entries()) {
+          step = `filter ${i}`
+          const followed = options.firstParent ? firstParents : parents
+          const tips = options.firstParent ? [...branches, ...childless] : commits
+          const under = ancestorsOf(followed, options.heads ?? tips)
+          const expected = commits.filter((commit) => under.has(commit) && (!options.matching || matched.has(commit)))
+          const shown = new Set(expected)
+          const view = graph.view(options)
+          for (const hidden of [true, false]) {
+            view.setLongLinesHidden(hidden)
+            const packed = readAll(view)
+            const rows = unpackRows(packed.words)
+            expect(rows.map(({ commit }) => commit)).toEqual(expected)
+            assertLinesArrive(rows)
+            assertColumns(packed)
+            for (const [above, below] of dashedLines(packed)) {
+              const [from, to] = [expected[above]!, expected[below]!]
+              if (!joinsThroughHidden(followed, shown, from, to)) {
+                throw new Error(`No path through hidden commits from ${from} to ${to}`)
+              }
+              dashed++
+            }
+          }
+          view.free()
+        }
+        graph.free()
+      } catch (cause) {
+        throw new Error(`Seed ${seed}, ${hashes.length} commits, ${step}: ${(cause as Error).message}`, { cause })
+      }
+    }
+    // Without dashed lines the path check above would check nothing.
+    expect(dashed).toBeGreaterThan(1000)
   },
   LIMIT_MS,
 )

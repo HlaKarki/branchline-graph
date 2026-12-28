@@ -1,7 +1,7 @@
 import { ArrayGroup, type WasmArray } from './array.js'
-import { assertOptions, isCount, isTypedArray, outOfRange } from './check.js'
+import { assertNumber, assertOptions, isCount, isTypedArray, outOfRange } from './check.js'
 import { BAD_INPUT, MARK_MATCHED, MARK_REACHED, ST_LINES } from './core.js'
-import type { ArrayPart, Engine } from './engine.js'
+import { assertMade, type ArrayPart, type Engine } from './engine.js'
 import { EngineError } from './errors.js'
 import type { GraphArrays } from './graph.js'
 import type { ViewArrays } from './view.js'
@@ -34,7 +34,7 @@ export function filterOf(options: ViewOptions, commitCount: number): Filter | un
   return { heads: checked, matching, firstParent }
 }
 
-function headsOf(heads: readonly number[], commitCount: number): Uint32Array {
+export function headsOf(heads: readonly number[], commitCount: number): Uint32Array {
   if (!Array.isArray(heads)) throw outOfRange('heads takes an array of commit numbers', heads)
   return Uint32Array.from(heads, (head) => {
     if (isCount(head) && head < commitCount) return head
@@ -89,6 +89,59 @@ export function buildFilter(engine: Engine, graph: GraphArrays, filter: Filter, 
     return { rowCount: rows, edges, layoutOfRow, nodeOfRow, rowOfNode, missingCount }
   } finally {
     temporary.free()
+  }
+}
+
+/** A set of commits of one graph. Make one with `graph.reachableFrom()`. */
+export class CommitSet {
+  readonly size: number
+  readonly #engine: Engine
+  readonly #marks: WasmArray<Uint8Array>
+  readonly #owned: ArrayGroup
+  #freed = false
+
+  private constructor(engine: Engine, size: number, marks: WasmArray<Uint8Array>, owned: ArrayGroup) {
+    assertMade(engine, 'Make a CommitSet with graph.reachableFrom().')
+    this.size = size
+    this.#engine = engine
+    this.#marks = marks
+    this.#owned = owned
+  }
+
+  /** @internal */
+  static reachableFrom(engine: Engine, graph: GraphArrays, heads: Uint32Array): CommitSet {
+    const owned = new ArrayGroup(engine)
+    const temporary = new ArrayGroup(engine)
+    try {
+      const marks = owned.make(Uint8Array, Number(graph.edges[0]))
+      marks.values.fill(0)
+      const everyParent = temporary.make(Int32Array)
+      const copy = copied(temporary.make(Uint32Array, heads.length), heads)
+      const size = engine.callOrFail('bg_mark_reachable', ...graph.edges, everyParent, copy, marks)
+      return new CommitSet(engine, size, marks, owned)
+    } catch (error) {
+      owned.free()
+      throw error
+    } finally {
+      temporary.free()
+    }
+  }
+
+  /** Whether the set holds a commit number. It is false for a number that is not one. */
+  has(index: number): boolean {
+    this.#engine.assertLive()
+    if (this.#freed) {
+      throw new EngineError('EngineFailed', 'This set was freed. Call graph.reachableFrom() for a new one.')
+    }
+    assertNumber(index, 'A commit number')
+    return isCount(index) && ((this.#marks.values[index] ?? 0) & MARK_REACHED) !== 0
+  }
+
+  /** Gives the memory back to the graph. A later `has` throws `EngineFailed`. */
+  free(): void {
+    if (this.#freed) return
+    this.#freed = true
+    this.#owned.free()
   }
 }
 

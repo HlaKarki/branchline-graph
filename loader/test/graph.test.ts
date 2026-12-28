@@ -18,6 +18,7 @@ import {
 import { Engine } from '../src/engine.js'
 import { Graph, unpackRows, type View } from '../src/index.js'
 import { recommendedWidth } from '../src/width.js'
+import { makeHistory } from './history.js'
 import { CoreDriver, TIME_LIMIT, bytesOf, checksum, errorOf, wasm, widen } from './support.js'
 
 setDefaultTimeout(TIME_LIMIT)
@@ -667,5 +668,106 @@ describe('a history of 20000 commits', () => {
     } finally {
       allocs.mockRestore()
     }
+  })
+})
+
+describe('commit questions', () => {
+  // a is on a remote branch, b on main, d on a tag and e on HEAD, and no ref names c or f.
+  const log = widen('a 6 c\nb 5 c\nc 4 e\nd 3 e\ne 2 f\nf 1\n')
+  const refs = widen('e HEAD\nb refs/heads/main\na refs/remotes/origin/topic\nd refs/tags/v1\n')
+  const COMMITS = [0, 1, 2, 3, 4, 5]
+
+  test('children are the commits that name a commit as a parent, ascending', () => {
+    const graph = load(log, refs)
+    expect(COMMITS.map((commit) => graph.children(commit))).toEqual([[], [], [0, 1], [], [2, 3], [4]])
+  })
+
+  test('containingHeads names HEAD, local and remote branches, and no tag', () => {
+    const graph = load(log, refs)
+    const containing = COMMITS.map((commit) => graph.containingHeads(commit))
+    expect(containing).toEqual([[0], [1], [0, 1], [], [0, 1, 4], [0, 1, 4]])
+    const bare = load(log)
+    expect(COMMITS.map((commit) => bare.containingHeads(commit))).toEqual(COMMITS.map(() => []))
+  })
+
+  test('reachableFrom holds the commits that a view of the same heads shows', () => {
+    const graph = load(log, refs)
+    for (const heads of [...COMMITS.map((commit) => [commit]), [], [3, 1], [2, 2]]) {
+      const set = graph.reachableFrom(heads)
+      const view = graph.view({ heads })
+      const shown = COMMITS.map((commit) => view.rowOf(commit) !== undefined)
+      expect(COMMITS.map((commit) => set.has(commit))).toEqual(shown)
+      expect(set.size).toBe(view.rowCount)
+    }
+    const set = graph.reachableFrom([3])
+    expect([set.size, COMMITS.filter((commit) => set.has(commit))]).toEqual([3, [3, 4, 5]])
+    for (const index of [-1, 6, 1.5, NaN, Infinity, 2 ** 32 + 3]) expect(set.has(index)).toBe(false)
+  })
+
+  test('children takes a commit with thousands of children', () => {
+    const graph = load(star(5000))
+    expect(graph.children(4999)).toEqual(Array.from({ length: 4999 }, (_, commit) => commit))
+    expect(graph.children(0)).toEqual([])
+  })
+
+  test('an empty graph has no commit to ask about', () => {
+    const graph = load('')
+    const set = graph.reachableFrom([])
+    expect([set.size, set.has(0)]).toEqual([0, false])
+    expect(errorOf(() => graph.children(0))).toMatchObject({ code: 'OutOfRange' })
+    expect(errorOf(() => graph.containingHeads(0))).toMatchObject({ code: 'OutOfRange' })
+    expect(errorOf(() => graph.reachableFrom([0]))).toMatchObject({ code: 'OutOfRange' })
+  })
+
+  test('a freed set, and every question of a freed graph, throw EngineFailed', () => {
+    const graph = load(log, refs)
+    const freed = graph.reachableFrom([0])
+    freed.free()
+    freed.free()
+    expect(errorOf(() => freed.has(0))).toMatchObject({ code: 'EngineFailed' })
+    expect(errorOf(() => freed.has(-1))).toMatchObject({ code: 'EngineFailed' })
+    const set = graph.reachableFrom([0])
+    expect(set.has(0)).toBe(true)
+    graph.free()
+    const calls: (() => unknown)[] = [
+      () => graph.children(0),
+      () => graph.children(-1),
+      () => graph.containingHeads(0),
+      () => graph.reachableFrom([0]),
+      () => set.has(0),
+    ]
+    for (const call of calls) expect(errorOf(call)).toMatchObject({ code: 'EngineFailed' })
+    set.free()
+    expect(set.size).toBe(4)
+  })
+
+  test('containingHeads in memory that earlier calls used gives what a new graph gives', () => {
+    // This history has 29 branches, so the answers differ from commit to commit.
+    const history = makeHistory(16, 400)
+    const commits = history.hashes.length
+    const used = load(history.log, history.refs)
+    const { alloc } = Engine.prototype
+    /** Whether each block of one byte per commit held old values when the engine handed it out. */
+    const old: boolean[] = []
+    const answers = new Set<string>()
+    for (let commit = 0; commit < commits; commit += 7) {
+      const expected = load(history.log, history.refs).containingHeads(commit)
+      answers.add(String(expected))
+      // The walk from the last commit leaves its marks behind for the next call to find.
+      used.containingHeads(commits - 1)
+      const spy = spyOn(Engine.prototype, 'alloc').mockImplementation(function (this: Engine, bytes: number) {
+        const ptr = alloc.call(this, bytes)
+        if (bytes === commits) old.push(new Uint8Array(this.buffer, ptr, bytes).some((value) => value !== 0))
+        return ptr
+      })
+      try {
+        expect(used.containingHeads(commit)).toEqual(expected)
+      } finally {
+        spy.mockRestore()
+      }
+    }
+    expect(old.length).toBeGreaterThan(0)
+    expect(old).not.toContain(false)
+    expect(answers.size).toBeGreaterThan(10)
   })
 })

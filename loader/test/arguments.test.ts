@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { runInNewContext } from 'node:vm'
-import { Graph, GraphLoader, View, colorOf, unpackRows } from '../src/index.js'
+import { CommitSet, Graph, GraphLoader, View, colorOf, unpackRows } from '../src/index.js'
 import { TIME_LIMIT, bytesOf, errorOf, wasm } from './support.js'
 
 setDefaultTimeout(TIME_LIMIT)
@@ -125,6 +125,30 @@ describe('a value of the wrong type throws OutOfRange with what the call takes, 
   })
 })
 
+test('the commit questions', () => {
+  const graph = load()
+  const set = graph.reachableFrom([0])
+  expectRefusals('children takes a commit number of this graph', isNumber, (value) => graph.children(value))
+  expectRefusals('containingHeads takes a commit number of this graph', isNumber, (value) => graph.containingHeads(value))
+  expectRefusals('heads takes an array of commit numbers', Array.isArray, (value) => graph.reachableFrom(value))
+  expectRefusals('A commit number must be a number', isNumber, (value) => set.has(value))
+  for (const index of [-1, 2, 0.5, NaN, Infinity]) {
+    for (const call of ['children', 'containingHeads'] as const) {
+      const { code, message } = errorOf(() => graph[call](index))
+      expect({ code, message }).toEqual({
+        code: 'OutOfRange',
+        message: `${call} takes a commit number of this graph, not ${index}.`,
+      })
+    }
+  }
+  expect(() => graph.reachableFrom([0, 2])).toThrow('A head must be a commit number of this graph, not 2.')
+  const sparse = Object.assign(new Array<number>(2), { 1: 0 })
+  expect(() => graph.reachableFrom(sparse)).toThrow('A head must be a commit number of this graph, not undefined.')
+  expect(graph.children(1)).toEqual([0])
+  expect(graph.containingHeads(1)).toEqual([0])
+  expect(set.size).toBe(2)
+})
+
 test('Graph.begin and view refuse an array and a view of bytes as options', () => {
   const graph = load()
   const options: [value: unknown, type: string][] = [
@@ -228,6 +252,7 @@ test('new says which call makes the object', () => {
     [Graph, 'Make a Graph with Graph.begin.'],
     [GraphLoader, 'Make a GraphLoader with Graph.begin.'],
     [View, 'Make a View with graph.view().'],
+    [CommitSet, 'Make a CommitSet with graph.reachableFrom().'],
   ]
   for (const [type, message] of made) {
     const Type = type as new () => unknown

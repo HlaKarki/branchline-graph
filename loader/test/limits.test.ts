@@ -221,6 +221,41 @@ test('a view that runs out of memory gives back what it took, and the graph and 
   }
 }, LIMIT_MS)
 
+test('a commit question that runs out of memory gives back what it took, and the graph still answers', () => {
+  const { log, refs, hashes } = makeHistory(7, 300)
+  const graph = load(log, refs)
+  const heads = hashes.map((_, commit) => commit).filter((commit) => commit % 10 === 0)
+  const questions: (() => unknown)[] = [
+    () => {
+      const set = graph.reachableFrom(heads)
+      const has = hashes.map((_, commit) => set.has(commit))
+      set.free()
+      return has
+    },
+    () => graph.children(200),
+    () => graph.containingHeads(200),
+  ]
+  const memory = trackMemory()
+  try {
+    for (const ask of questions) {
+      Object.assign(memory, { used: 0, asked: [], failAt: 0 })
+      const answer = ask()
+      const allocations = memory.asked.length
+      expect(allocations).toBeGreaterThan(1)
+      for (let call = 1; call <= allocations; call++) {
+        Object.assign(memory, { used: 0, asked: [], failAt: call })
+        expect(errorOf(ask)).toMatchObject({ code: 'TooLarge' })
+        expect(memory.asked.length).toBe(call)
+        expect(memory.used).toBe(0)
+      }
+      memory.failAt = 0
+      expect(ask()).toEqual(answer)
+    }
+  } finally {
+    memory.stop()
+  }
+}, LIMIT_MS)
+
 describe('a view takes less than 8 times as long for 4 times as many', () => {
   const hashOf = (commit: number) => commit.toString(16).padStart(40, '0')
 
