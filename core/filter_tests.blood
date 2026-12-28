@@ -228,6 +228,36 @@ test "filter: no heads gives 0 rows" {
     assert shown.start[..2] == [0, 99]
 }
 
+test "filter: an empty graph gives 0 rows from every function" {
+    let shown = new_shown()
+    let start: [u32; 1] = [0]
+    let numbers: [i32; 1] = [99]
+    let up: [i32; 1] = [99]
+    let down: [i32; 1] = [99]
+    assert first_parents_checked(0, start, [], [], mut shown.first_parent[..0]) == 0
+    assert mark_reachable_checked(0, start, [], [], [], [], mut shown.marks[..0]) == 0
+    assert mark_reachable_checked(0, start, [], [], [], [0], mut shown.marks[..0]) == OUT_OF_RANGE
+    assert number_rows_checked(shown.marks[..0], MARK_REACHED, mut shown.row_of_node[..0]) == 0
+    assert fill_rows_checked(shown.row_of_node[..0], [], mut shown.node_of_row[..0], mut shown.layout_of_row[..0]) == 0
+    assert link_hidden_checked(0, start, [], [], [], [], mut numbers[..0], mut up[..0], mut down[..0]) == 0
+    assert count_view_edges_checked(0, start, [], [], [], [], [], [], []) == 0
+    assert build_view_checked(0, start, [], [], [], [], [], [], [], mut shown.start, mut shown.node[..0], mut shown.kind[..0]) == 0
+    assert shown.start[..2] == [0, 99]
+    assert shown.marks == [0; 8]
+}
+
+test "filter: a head that is listed twice is reached once" {
+    let shown = new_shown()
+    assert mark_reachable_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], [1, 1, 3, 1], mut shown.marks) == 4
+    assert shown.marks[..6] == [0, 1, 1, 1, 1, 0]
+}
+
+test "filter: mark_reachable keeps the matched mark" {
+    let marks: [u8; 5] = [MARK_MATCHED, MARK_MATCHED, 0, MARK_MATCHED, 0]
+    assert mark_reachable_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], [1], mut marks) == 4
+    assert marks == [2, 3, 1, 3, 1]
+}
+
 test "filter: number_rows takes the commits that have every bit of the mask" {
     let marks: [u8; 4] = [0, MARK_REACHED, MARK_MATCHED, 3]
     let rows: [i32; 4] = [99; 4]

@@ -1,0 +1,160 @@
+namespace core
+
+const UPPER_HASH: str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+const CUT_HASH: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// The parents are 0(1) 1(2) 2().
+const CHAIN_START: [u32; 4] = [0, 1, 3, 4]
+const CHAIN_NODE: [i32; 4] = [1, 0, 2, 1]
+const CHAIN_KIND: [u8; 4] = [0; 4]
+
+@budget(max_heap_allocs: 0)
+priv fn mark_matching_checked(
+    hashes: [u8],
+    mut st: [u64],
+    keys: [u8],
+    seed: u64,
+    table: [u32],
+    node_of_hash: [i32],
+    mut marks: [u8]
+) -> i64 {
+    mark_matching(hashes, mut st, keys, seed, table, node_of_hash, mut marks)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn link_hidden_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    mut numbers: [i32],
+    mut link_up: [i32],
+    mut link_down: [i32]
+) -> i64 {
+    link_hidden(n, edge_start, edge_node, edge_kind, first_parent, row_of_node, mut numbers, mut link_up, mut link_down)
+}
+
+priv fn match_in(hashes: [u8], mut log: Log, mut marks: [u8]) -> i64 {
+    mark_matching_checked(hashes, mut log.st, log.keys, SEED, log.table, log.node_of_hash, mut marks)
+}
+
+priv fn assert_bad_match(hashes: [u8], line: u64) {
+    let log = new_log()
+    assert parse_checked("$A 9\n$B 8\n", mut log) == 2
+    let marks: [u8; 2] = [0; 2]
+    assert match_in(hashes, mut log, mut marks) == BAD_INPUT
+    assert log.st[3] == line
+}
+
+test "filter: mark_matching takes the line ends of git and sets only the matched mark" {
+    let log = new_log()
+    assert parse_checked("$A 9\n$B 8\n$C 7\n", mut log) == 3
+    let counters = log.st
+    let marks: [u8; 4] = [MARK_REACHED, 0, 0, 0]
+    assert match_in("$A\r\n\n$B  \r\n \r\n$C", mut log, mut marks) == 0
+    assert marks == [3, 2, 2, 0]
+    assert log.st == counters
+    assert match_in("", mut log, mut marks) == 0
+}
+
+test "filter: mark_matching counts each line whose commit the graph does not hold" {
+    let log = new_log()
+    let not_loaded: [u32; 4] = [99; 4]
+    assert parse_checked("$A 9 $C\n$B 8\n", mut log) == 2
+    assert resolve_parents_checked(mut log, mut not_loaded) == 1
+    let marks: [u8; 2] = [0; 2]
+    assert match_in("$D\n$C\n$D\n$A\n$A\n", mut log, mut marks) == 3
+    assert marks == [2, 0]
+}
+
+test "filter: mark_matching names the line that is not a hash of this graph" {
+    assert_bad_match("$A\n$UPPER_HASH\n", 2)
+    assert_bad_match("$A\n\n$CUT_HASH\n", 3)
+    assert_bad_match("$A64\n", 1)
+    assert_bad_match("commit $A\n", 1)
+    assert_bad_match("$A $B\n", 1)
+    assert_bad_match("$B\r\n    $A", 2)
+}
+
+test "filter: mark_matching takes both hash lengths for an empty graph" {
+    let log = new_log()
+    assert parse_checked("", mut log) == 0
+    let marks: [u8; 1] = [0]
+    assert match_in("$A\n$A64\n", mut log, mut marks[..0]) == 2
+    assert match_in("$CUT_HASH\n", mut log, mut marks[..0]) == BAD_INPUT
+    assert log.st[3] == 1
+}
+
+test "filter: mark_matching refuses short arrays and a commit outside the graph" {
+    let log = new_log()
+    assert parse_checked("$A 9\n$B 8\n", mut log) == 2
+    let marks: [u8; 2] = [0; 2]
+    assert mark_matching_checked("$A\n", mut log.st[..7], log.keys, SEED, log.table, log.node_of_hash, mut marks) == TOO_SMALL
+    assert mark_matching_checked("$A\n", mut log.st, log.keys[..39], SEED, log.table, log.node_of_hash, mut marks) == TOO_SMALL
+    assert mark_matching_checked("$A\n", mut log.st, log.keys, SEED, log.table[..15], log.node_of_hash, mut marks) == TOO_SMALL
+    assert mark_matching_checked("$A\n", mut log.st, log.keys, SEED, log.table, log.node_of_hash[..1], mut marks) == TOO_SMALL
+    assert match_in("$A\n", mut log, mut marks[..1]) == TOO_SMALL
+    log.node_of_hash[0] = 2
+    assert match_in("$A\n", mut log, mut marks) == OUT_OF_RANGE
+    assert marks == [0, 0]
+}
+
+test "filter: a dashed line that both walks find is in the edge list once per end" {
+    let shown = new_shown()
+    let rows: [i32; 3] = [0, -1, 1]
+    let commits: [u32; 2] = [0, 2]
+    let numbers: [i32; 3] = [99; 3]
+    let up: [i32; 3] = [99; 3]
+    let down: [i32; 3] = [99; 3]
+    assert link_hidden_checked(3, CHAIN_START, CHAIN_NODE, CHAIN_KIND, [], rows, mut numbers, mut up, mut down) == 0
+    assert up == [-1, 0, 99]
+    assert down == [1, -1, 99]
+    assert build_view_checked(3, CHAIN_START, CHAIN_NODE, CHAIN_KIND, [], rows, commits, up, down, mut shown.start, mut shown.node, mut shown.kind) == 2
+    assert shown.start[..4] == [0, 1, 2, 99]
+    assert shown.node[..3] == [1, 0, 99]
+    assert shown.kind[..3] == [1, 1, 99]
+}
+
+test "filter: the dashed lines follow only the lines that first parent counts" {
+    let rows: [i32; 5] = [0, -1, -1, 1, 2]
+    let numbers: [i32; 5] = [99; 5]
+    let up: [i32; 3] = [99; 3]
+    let down: [i32; 3] = [99; 3]
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, mut numbers, mut up, mut down) == 0
+    assert up == [-1, 0, -1]
+    assert down == [1, -1, -1]
+
+    let parents: [i32; 5] = [1, 2, 4, 4, -1]
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, parents, rows, mut numbers, mut up, mut down) == 0
+    assert up == [-1, -1, 0]
+    assert down == [2, -1, -1]
+}
+
+test "filter: link_hidden refuses short arrays and values outside the graph" {
+    let rows: [i32; 5] = [0, -1, -1, 1, 2]
+    let numbers: [i32; 5] = [99; 5]
+    let up: [i32; 3] = [99; 3]
+    let down: [i32; 3] = [99; 3]
+    let parents: [i32; 5] = [1, 2, 4, 4, -1]
+    assert link_hidden_checked(5, DIAMOND_START[..5], DIAMOND_NODE, DIAMOND_KIND, [], rows, mut numbers, mut up, mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE[..9], DIAMOND_KIND, [], rows, mut numbers, mut up, mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND[..9], [], rows, mut numbers, mut up, mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, parents[..4], rows, mut numbers, mut up, mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows[..4], mut numbers, mut up, mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, mut numbers[..4], mut up, mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, mut numbers, mut up[..2], mut down) == TOO_SMALL
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, mut numbers, mut up, mut down[..2]) == TOO_SMALL
+
+    let wrong_rows: [i32; 5] = [0, -1, -1, 2, 1]
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], wrong_rows, mut numbers, mut up, mut down) == OUT_OF_RANGE
+    let wrong_parents: [i32; 5] = [1, 2, 4, 4, 5]
+    assert link_hidden_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, wrong_parents, rows, mut numbers, mut up, mut down) == OUT_OF_RANGE
+    let wrong_node: [i32; 10] = [1, 0, 2, 3, 1, 4, 1, 4, 3, 5]
+    assert link_hidden_checked(5, DIAMOND_START, wrong_node, DIAMOND_KIND, [], rows, mut numbers, mut up, mut down) == OUT_OF_RANGE
+
+    assert numbers == [99; 5]
+    assert up == [99; 3]
+    assert down == [99; 3]
+}

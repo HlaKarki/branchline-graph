@@ -1,0 +1,137 @@
+// Copyright 2000-2014 JetBrains s.r.o.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/collapsing/DottedFilterEdgesGenerator.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
+namespace core
+
+/// Reads one hash per line, sets `MARK_MATCHED` on each commit named, and returns how many lines name no commit of the graph.
+/// On -1 it writes the 1-based line to `st[3]`.
+pub fn mark_matching(
+    hashes: [u8],
+    mut st: [u64],
+    keys: [u8],
+    seed: u64,
+    table: [u32],
+    node_of_hash: [i32],
+    mut marks: [u8]
+) -> i64 {
+    if st.len() < ST_LEN || !is_power_of_two(table.len()) {
+        return TOO_SMALL
+    }
+    if node_of_hash.len() < st[ST_HASHES] || marks.len() < st[ST_COMMITS] {
+        return TOO_SMALL
+    }
+    if st[ST_HASH_BYTES] != 0 && keys.len() / st[ST_HASH_BYTES] < st[ST_HASHES] {
+        return TOO_SMALL
+    }
+    let missing: i64 = 0
+    let line_number: u64 = 0
+    let at: u64 = 0
+    while at < hashes.len() {
+        let line_end = find_line_end(hashes, at)
+        let end = trim_line(hashes, at, line_end)
+        line_number += 1
+        if end > at {
+            let commit = find_row(hashes[at..end], st, keys, seed, table, node_of_hash)
+            if commit == BAD_INPUT {
+                st[ST_LINES] = line_number
+                return BAD_INPUT
+            }
+            if commit == OUT_OF_RANGE {
+                missing += 1
+            } else if commit.to_u64() < st[ST_COMMITS] {
+                marks[commit.to_u64()] |= MARK_MATCHED
+            } else {
+                return OUT_OF_RANGE
+            }
+        }
+        at = line_end + 1
+    }
+    missing
+}
+
+/// Writes for each view row the row that a dashed line joins it to, above in `link_up` and below in `link_down`, or -1.
+pub fn link_hidden(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    mut numbers: [i32],
+    mut link_up: [i32],
+    mut link_down: [i32]
+) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    let checked = check_first_parent(n, first_parent)
+    if checked < 0 {
+        return checked
+    }
+    if row_of_node.len() < n || numbers.len() < n {
+        return TOO_SMALL
+    }
+    let rows = count_rows(row_of_node[..n])
+    if rows < 0 {
+        return rows
+    }
+    if link_up.len() < rows.to_u64() || link_down.len() < rows.to_u64() {
+        return TOO_SMALL
+    }
+    walk_hidden(true, n, edge_start, edge_node, edge_kind, first_parent, row_of_node, mut numbers, mut link_up)
+    walk_hidden(false, n, edge_start, edge_node, edge_kind, first_parent, row_of_node, mut numbers, mut link_down)
+    0
+}
+
+// For a hidden commit `numbers` holds the nearest shown commit behind it, and for a shown one the commit its lines already reach.
+priv fn walk_hidden(
+    down: bool,
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    mut numbers: [i32],
+    mut link: [i32]
+) {
+    let none = if down { std.i32.MIN } else { std.i32.MAX }
+    for step in 0..n {
+        let commit = if down { step } else { n - 1 - step }
+        let row = row_of_node[commit]
+        let through_shown = none
+        let through_hidden = none
+        for i in edge_start[commit].to_u64()..edge_start[commit + 1].to_u64() {
+            if !joins_rows(edge_kind[i]) {
+                continue
+            }
+            let other = edge_node[i].to_u64()
+            let behind = if down {
+                other < commit && counts(first_parent, other, commit)
+            } else {
+                other > commit && counts(first_parent, commit, other)
+            }
+            if !behind {
+                continue
+            }
+            if row_of_node[other] < 0 {
+                through_hidden = nearer(down, through_hidden, numbers[other])
+            } else {
+                through_shown = nearer(down, through_shown, if row < 0 { edge_node[i] } else { numbers[other] })
+            }
+        }
+        if row < 0 {
+            numbers[commit] = nearer(down, through_shown, through_hidden)
+        } else if through_hidden == none || through_hidden == through_shown {
+            numbers[commit] = through_shown
+            link[row.to_u64()] = -1
+        } else {
+            numbers[commit] = through_hidden
+            link[row.to_u64()] = row_of_node[through_hidden.to_u64()]
+        }
+    }
+}
+
+priv fn nearer(down: bool, a: i32, b: i32) -> i32 {
+    if down { std.num.max(a, b) } else { std.num.min(a, b) }
+}

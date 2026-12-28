@@ -1,5 +1,6 @@
 // Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
-// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/facade/FirstParentTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
+// Copyright 2000-2016 JetBrains s.r.o.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/{facade/FirstParentTest.kt,DottedFilterEdgesGeneratorTest.kt} at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
 namespace fixtures
 
 priv fn shown_text(text: str) -> str fails { BadLine } {
@@ -46,6 +47,22 @@ priv fn shown_text(text: str) -> str fails { BadLine } {
 
     let link_up: Vec<i32> = []
     let link_down: Vec<i32> = []
+    if fixture.matched.is_some() {
+        link_up = Vec.filled(rows.to_u64(), 99)
+        link_down = Vec.filled(rows.to_u64(), 99)
+        let numbers: Vec<i32> = Vec.filled(n, 99)
+        assert core.link_hidden(
+            n,
+            graph.edge_start,
+            graph.edge_node,
+            graph.edge_kind,
+            first_parent,
+            row_of_node,
+            mut numbers,
+            mut link_up,
+            mut link_down
+        ) == 0
+    }
     let entries = core.count_view_edges(
         n,
         graph.edge_start,
@@ -99,5 +116,66 @@ test "firstParent startNotAtHead" {
 test "firstParent featureBranchMerges" {
     provide { std.sys.Host } {
         assert shown_text(read_in("firstParent", "featureBranchMerges")?)? == read_out("firstParent", "featureBranchMerges")?
+    }
+}
+
+test "firstParent filteredMerge" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("firstParent", "filteredMerge")?)? == read_out("firstParent", "filteredMerge")?
+    }
+}
+
+test "dottedFilter simple" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "simple")?)? == read_out("dottedFilter", "simple")?
+    }
+}
+
+test "dottedFilter simple2Up" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "simple2Up")?)? == read_out("dottedFilter", "simple2Up")?
+    }
+}
+
+test "dottedFilter simple2Down" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "simple2Down")?)? == read_out("dottedFilter", "simple2Down")?
+    }
+}
+
+test "dottedFilter downTree" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "downTree")?)? == read_out("dottedFilter", "downTree")?
+    }
+}
+
+test "dottedFilter upTree" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "upTree")?)? == read_out("dottedFilter", "upTree")?
+    }
+}
+
+test "dottedFilter simpleMerge" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "simpleMerge")?)? == read_out("dottedFilter", "simpleMerge")?
+    }
+}
+
+test "dottedFilter simpleMerge2" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "simpleMerge2")?)? == read_out("dottedFilter", "simpleMerge2")?
+    }
+}
+
+test "dottedFilter fork" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "fork")?)? == read_out("dottedFilter", "fork")?
+    }
+}
+
+// JetBrains switches this case off, because it lacks a dashed line from 0 to 6. The engine lacks it too, to match WebStorm.
+test "dottedFilter anotherRoot" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("dottedFilter", "anotherRoot")?)? == read_out("dottedFilter", "anotherRoot")?
     }
 }
