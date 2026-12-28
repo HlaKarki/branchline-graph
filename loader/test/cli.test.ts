@@ -29,8 +29,9 @@ interface Result {
 
 type Input = Blob | ReadableStream<Uint8Array> | 'ignore'
 
-async function run(cmd: string[], stdin: Input, extra: Record<string, string> = {}): Promise<Result> {
-  const child = Bun.spawn(cmd, { stdin, stdout: 'pipe', stderr: 'pipe', env: { ...env, ...extra }, ...LIMIT })
+async function run(cmd: string[], stdin: Input, extra: Record<string, string> = {}, cwd?: string): Promise<Result> {
+  const where = cwd === undefined ? {} : { cwd }
+  const child = Bun.spawn(cmd, { stdin, stdout: 'pipe', stderr: 'pipe', env: { ...env, ...extra }, ...where, ...LIMIT })
   const [out, err] = await Promise.all([child.stdout, child.stderr].map((stream) => new Response(stream).text()))
   await child.exited
   return { code: child.exitCode, out: out!, err: err! }
@@ -276,6 +277,133 @@ describe('refs', () => {
   })
 })
 
+describe('the filters', () => {
+  const id = (digit: string): string => digit.repeat(40)
+  const digitsOf = (out: string): string[] => [...out.matchAll(/● {2}([0-9a-f]{7})/g)].map((match) => match[1]![0]!)
+
+  /** A merge of 2 into 3, where 3 is the first parent. */
+  const merge = new Blob([`${id('1')} 4 ${id('3')} ${id('2')}\n${id('2')} 3 ${id('4')}\n${id('3')} 2 ${id('4')}\n${id('4')} 1\n`])
+
+  /** Draws with the files in the folder of the command, so a message names them as they were typed. */
+  async function drawWith(files: Record<string, string>, args: string[], log: Blob = merge): Promise<Result> {
+    const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    try {
+      for (const [name, text] of Object.entries(files)) await Bun.write(join(folder, name), text)
+      return await run([...node, 'draw', ...args], log, {}, folder)
+    } finally {
+      await rm(folder, { recursive: true })
+    }
+  }
+
+  test('--branch needs --refs', async () => {
+    const err = '--branch needs --refs <file>, because the log holds no branch names.\n'
+    expect(await drawWith({}, ['--branch', 'main'])).toEqual({ code: 2, out: '', err })
+  })
+
+  test('--branch says which name the refs file does not have', async () => {
+    const refs = `${id('1')} refs/heads/main\n`
+    const wanted = { code: 1, out: '', err: 'No branch mian in refs.txt.\n' }
+    expect(await drawWith({ 'refs.txt': refs }, ['--refs', 'refs.txt', '--branch', 'mian'])).toEqual(wanted)
+  })
+
+  test('--branch says when the commit of a ref is not in the log', async () => {
+    const refs = `${id('9')} refs/heads/gone\n${id('1')} refs/tags/gone\n`
+    const wanted = { code: 1, out: '', err: 'Branch gone points at a commit that is not in the log.\n' }
+    expect(await drawWith({ 'refs.txt': refs }, ['--refs', 'refs.txt', '--branch', 'gone'])).toEqual(wanted)
+  })
+
+  test('--branch reads a name as a full name, a local branch, a remote branch and then a tag', async () => {
+    const roots = new Blob(Array.from('123456789', (digit) => `${id(digit)} 1\n`))
+    const refs = [
+      [1, 'refs/tags/a'],
+      [2, 'refs/heads/a'],
+      [3, 'refs/tags/b'],
+      [4, 'refs/remotes/b'],
+      [5, 'refs/tags/c'],
+      [6, 'refs/heads/refs/tags/a'],
+      [7, 'refs/heads/d'],
+      [8, 'refs/remotes/d'],
+      [9, 'HEAD'],
+    ].map(([digit, name]) => `${id(String(digit))} ${name} \r\n`)
+    const args = ['--refs', 'refs.txt', '--branch', 'a', '--branch=b', '--branch', 'c', '--branch', 'refs/tags/a']
+    const { code, out, err } = await drawWith({ 'refs.txt': refs.join('') }, [...args, '--branch', 'd', '--branch', 'HEAD'], roots)
+    expect({ code, err, shown: digitsOf(out) }).toEqual({ code: 0, err: '', shown: ['1', '2', '4', '5', '7', '9'] })
+  })
+
+  test('--first-parent hides what a merge brought in, and --max-count counts the rows that are left', async () => {
+    const { code, out, err } = await drawWith({}, ['--first-parent', '--max-count', '2'])
+    expect({ code, err, shown: digitsOf(out) }).toEqual({ code: 0, err: '', shown: ['1', '3'] })
+  })
+
+  test('--first-parent takes no value', async () => {
+    const wanted = { code: 2, out: '', err: '--first-parent takes no value.\n' }
+    expect(await drawWith({}, ['--first-parent=no'])).toEqual(wanted)
+  })
+
+  test('--matching says which line is not a hash, with no stack trace', async () => {
+    const found = `commit ${id('1')}\nAuthor: Test <test@example.com>\n`
+    const err =
+      'Line 1 of found.txt is not a commit hash. Write the file with: git log --no-show-signature --format=%H\n'
+    expect(await drawWith({ 'found.txt': found }, ['--matching', 'found.txt'])).toEqual({ code: 1, out: '', err })
+  })
+
+  test('--matching says when it cannot read the file', async () => {
+    const wanted = { code: 1, out: '', err: 'Cannot read matching file found.txt\n' }
+    expect(await drawWith({}, ['--matching=found.txt'])).toEqual(wanted)
+  })
+
+  test('a search that finds nothing is no mistake', async () => {
+    const wanted = { code: 0, out: '', err: 'No commit passes the filters.\n' }
+    expect(await drawWith({ 'found.txt': '' }, ['--matching', 'found.txt'])).toEqual(wanted)
+  })
+
+  test('--max-count 0 says nothing about the filters', async () => {
+    expect(await drawWith({}, ['--first-parent', '--max-count', '0'])).toEqual({ code: 0, out: '', err: '' })
+  })
+
+  test('--matching draws what it has and counts the 1 commit that is not in the log', async () => {
+    const found = `${id('4')}\n${id('9')}\n`
+    const err = '1 commit of found.txt is not in the log.\n'
+    expect(await drawWith({ 'found.txt': found }, ['--matching', 'found.txt'])).toEqual({ code: 0, out: '●  4444444\n', err })
+  })
+
+  test('--matching counts the commits that are not in the log also when no commit passes', async () => {
+    const found = `${id('7')}\n${id('8')}\n${id('9')}\n`
+    const err = '3 commits of found.txt are not in the log.\nNo commit passes the filters.\n'
+    expect(await drawWith({ 'found.txt': found }, ['--matching', 'found.txt'])).toEqual({ code: 0, out: '', err })
+  })
+
+  test('--matching draws the stored text of small', async () => {
+    const args = ['draw', '--refs', golden('small.refs'), '--matching', golden('small.matching')]
+    const wanted = { code: 0, out: await textOf('small-matching'), err: '' }
+    expect(await run([...node, ...args], logOf('small'))).toEqual(wanted)
+  })
+
+  test('a pipe that closes early is no mistake for a filtered view', async () => {
+    const log = Array.from({ length: 40_000 }, (_, i) => `${hashOf(i)} 1 ${hashOf(i + 1)}\n`)
+    const line = 'exec "$@" > >(head -40)'
+    const { code, out, err } = await run(['bash', '-c', line, 'bash', ...node, 'draw', '--first-parent'], new Blob(log))
+    expect({ code, err }).toEqual({ code: 0, err: '' })
+    expect(out.trimEnd().split('\n').length).toBe(40)
+  })
+
+  // The hidden commits put each commit number 600 above its row, and the wide row is in the second batch.
+  test('a row that is too wide is named by its place in the view', async () => {
+    const chain = (first: number): string[] =>
+      Array.from({ length: 600 }, (_, i) => `${hashOf(first + i)} 4 ${i < 599 ? hashOf(first + i + 1) : ''}\n`)
+    const [hidden, shown] = [chain(10_000), chain(20_000)]
+    const missing = Array.from({ length: 2000 }, (_, i) => hashOf(30_000 + i))
+    const wide = [`${hashOf(1)} 3 ${missing.join(' ')}\n`, `${hashOf(2)} 2 ${hashOf(3)}\n`, `${hashOf(3)} 1\n`]
+    const log = new Blob([...hidden, ...shown, ...wide])
+    const found = { 'found.txt': [...shown, ...wide].map((line) => `${line.slice(0, 40)}\n`).join('') }
+    const err = 'Row 602 is 2001 columns wide, and draw stops at 2000. You can draw the rows above it with --max-count 601.\n'
+    const stopped = await drawWith(found, ['--matching', 'found.txt'], log)
+    expect({ code: stopped.code, err: stopped.err }).toEqual({ code: 1, err })
+    const above = await drawWith(found, ['--matching', 'found.txt', '--max-count', '601'], log)
+    expect({ code: above.code, err: above.err, rows: above.out.match(/●/g)?.length }).toEqual({ code: 0, err: '', rows: 601 })
+  })
+})
+
 describe('--color', () => {
   const escapes = /\x1b\[[0-9;]*m/g
   const draw = 'exec "$@" < "$LOG"'
@@ -394,6 +522,8 @@ describe('a mistake prints one line and no stack trace', () => {
         expect({ code, out }).toEqual({ code: 2, out: '' })
         expect(err).toStartWith(`Unknown ${shown[i]}. draw accepts --refs <file>, --max-count <n>`)
         expect(err.trimEnd()).not.toContain('\n')
+        const filters = ['--branch <name>', '--matching <file>', '--first-parent']
+        expect(filters.filter((filter) => err.includes(filter))).toEqual(cmd === node ? filters : [])
       }
     })
 
@@ -449,7 +579,8 @@ describe('help', () => {
       expect({ code, err }).toEqual({ code: 0, err: '' })
       expect(out).toContain(`git log --all ${LOG_FORMAT} | branchline-graph draw`)
       expect(out).toContain('git for-each-ref --format=')
-      for (const flag of ['--refs', '--max-count', '--color', '--help', '--version']) expect(out).toContain(flag)
+      const flags = ['--refs', '--branch', '--matching', '--first-parent', '--max-count', '--color', '--help', '--version']
+      for (const flag of flags) expect(out).toContain(flag)
     }
   })
 
@@ -462,7 +593,7 @@ describe('help', () => {
   test('starts every description in the same column', async () => {
     const { out } = await run([...node, '--help'], 'ignore')
     const options = out.split('\n').filter((text) => /^ {2}--| FORCE_COLOR/.test(text))
-    expect(options.length).toBe(6)
+    expect(options.length).toBe(9)
     expect(new Set(options.map((text) => text.search(/(?<= {2})[^ -]/))).size).toBe(1)
   })
 

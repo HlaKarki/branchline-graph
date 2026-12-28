@@ -18,10 +18,30 @@ You can load part of a history. The last commit then draws no line to a parent o
 | Flag | What it does |
 | --- | --- |
 | `--refs <file>` | Shows branch and tag names, and uses them to order and colour the lanes |
-| `--max-count <n>` | Prints only the first n commits. The whole input still loads |
+| `--branch <name>` | Shows only the commits that a branch or tag contains. It needs `--refs`, and you can repeat it |
+| `--matching <file>` | Shows only the commits that the file lists |
+| `--first-parent` | Follows only the first parent of each commit, which hides the commits that merges brought in |
+| `--max-count <n>` | Prints only the first n commits that pass the filters. The whole input still loads |
 | `--color auto\|always\|never` | `auto` is the default |
-| `--help` | Shows the flags and the 2 Git commands |
+| `--help` | Shows the flags and the Git commands |
 | `--version` | Shows the version |
+
+`--branch`, `--matching` and `--first-parent` are filters, and a commit has to pass each one that you give. A commit keeps its colour when you filter.
+
+`--branch` takes a full ref name, a local branch, a remote branch such as `origin/main`, or a tag, and tries them in that order. `HEAD` works when the refs file has a HEAD line. With more than one `--branch`, you see what any of them contains.
+
+With `--first-parent` and no `--branch`, a merged branch that the refs file still names keeps its commits.
+
+To show the result of a search, write the matching file with Git and pass it to `--matching`:
+
+```sh
+git log --all --no-show-signature --format=%H --author=<name> > found.txt
+git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --matching found.txt
+```
+
+A solid line leads from a commit to its parent. A dashed line leads from a commit to an older one that it comes from through hidden commits. Only `--matching` makes dashed lines, and not every such pair of commits gets one.
+
+`draw` writes a line to standard error when commits of the matching file are not in the log, and when no commit passes the filters. It still exits with code 0.
 
 `--color auto` colours a terminal that has 256 colours or more, unless `NO_COLOR` is set. It ignores `FORCE_COLOR`, so use `--color always` to colour a pipe.
 
@@ -37,4 +57,5 @@ You can load part of a history. The last commit then draws no line to a parent o
 | `┼` | Two lines that cross, or a line that splits or joins on both sides, as in `╭─┼─┬─╮` |
 | `↓` `↑` | A long line is cut here, and continues at the other arrow |
 | `▼` `▲` | An arrow on a long line that is not cut. The command cuts long lines, so it never prints these |
-| `┆` | A dashed line. No `git log` output makes one in this version |
+| `┆` `┄` `⋱` `⋰` | A dashed line that goes down, across or to another column |
+| `⇣` `⇡` | A long dashed line is cut here, and continues at the other arrow |

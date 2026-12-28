@@ -219,6 +219,21 @@ describe('the picture', () => {
     }
   }, 60_000)
 
+  // A new glyph here needs a row in docs/command.md.
+  test('draws a dashed line of a filtered view with 6 glyphs of its own', () => {
+    const glyphs = new Set<string>()
+    for (let seed = 0; seed < SEEDS; seed++) {
+      const { log, refs, hashes } = makeHistory(seed, 200)
+      const graph = load(log, refs)
+      const view = graph.view({ matching: bytesOf(hashes.filter((_, i) => (i * 7 + seed) % 10 < 3).join('\n')) })
+      for (const row of drawnRows(view.draw(0, view.rowCount))) {
+        for (const glyph of [row.text, ...row.connectors].join('')) glyphs.add(glyph)
+      }
+      graph.free()
+    }
+    expect([...glyphs].sort()).toEqual([...' ●○│↑↓╲╱├┤┬┴╭╮╰╯─┼', ...'┆┄⋱⋰⇣⇡'].sort())
+  }, 60_000)
+
   test('is the same in parts of any size', () => {
     const { log, refs } = makeHistory(3, 700)
     const view = load(log, refs).view()

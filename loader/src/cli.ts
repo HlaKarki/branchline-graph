@@ -3,12 +3,18 @@ import { fstatSync, readFileSync } from 'node:fs'
 import { isatty } from 'node:tty'
 import { colorOf } from './color.js'
 import { CELL_INTS, ELEMENT_COLUMN, ELEMENT_INTS, ROW_COUNT, ROW_INTS } from './core.js'
+import { EngineError } from './errors.js'
+import type { ViewOptions } from './filter.js'
 import { Graph } from './graph.js'
 import { COLOR_MODES, colorBits, paletteIndex, type ColorBits, type ColorMode } from './terminal.js'
 import { textLines } from './text.js'
+import type { View } from './view.js'
 
 interface DrawOptions {
   refs: string | undefined
+  branches: string[]
+  matching: string | undefined
+  firstParent: boolean
   maxCount: number
   color: ColorMode
 }
@@ -23,6 +29,9 @@ const HELP = `Usage: git log --all ${LOG_FORMAT} | branchline-graph draw
 Draws the commit graph of a repository as text.
 
   --refs <file>                 Show branch and tag names, and colour the lanes by branch
+  --branch <name>               Show only what a branch or tag contains. It needs --refs, and you can repeat it
+  --matching <file>             Show only the commits in the file, with dashed lines where others are hidden
+  --first-parent                Hide the commits that merges brought in
   --max-count <n>               Print only the first n commits
   --color auto|always|never     auto colours a terminal with 256 colours or more, unless NO_COLOR is set
                                 auto ignores FORCE_COLOR, so pass --color always or --color never to choose
@@ -31,10 +40,14 @@ Draws the commit graph of a repository as text.
 
 You can write the refs file with:
   ${REFS_LINE} > refs.txt
+
+You can write the matching file with a search, such as:
+  git log --all --no-show-signature --format=%H --author=<name> > found.txt
 `
 
 const NO_INPUT = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw`
-const DRAW_FLAGS = 'draw accepts --refs <file>, --max-count <n>, --color auto|always|never.'
+const DRAW_FLAGS =
+  'draw accepts --refs <file>, --max-count <n>, --color auto|always|never, --branch <name>, --matching <file>, --first-parent.'
 
 const BATCH_ROWS = 512
 // A line that crosses a row takes up to one text line per column, so the text grows with the square of the width.
@@ -65,7 +78,14 @@ async function main(args: readonly string[]): Promise<void> {
 }
 
 function parseFlags(args: readonly string[]): DrawOptions {
-  const options: DrawOptions = { refs: undefined, maxCount: Infinity, color: 'auto' }
+  const options: DrawOptions = {
+    refs: undefined,
+    branches: [],
+    matching: undefined,
+    firstParent: false,
+    maxCount: Infinity,
+    color: 'auto',
+  }
   for (let at = 0; at < args.length; at++) {
     const arg = args[at]!
     const equals = arg.startsWith('--') ? arg.indexOf('=') : -1
@@ -76,9 +96,17 @@ function parseFlags(args: readonly string[]): DrawOptions {
       return value
     }
     if (flag === '--refs') options.refs = takeValue()
-    else if (flag === '--max-count') options.maxCount = parseCount(takeValue())
+    else if (flag === '--branch') options.branches.push(takeValue())
+    else if (flag === '--matching') options.matching = takeValue()
+    else if (flag === '--first-parent') {
+      if (equals !== -1) throw usageError(`${flag} takes no value.`)
+      options.firstParent = true
+    } else if (flag === '--max-count') options.maxCount = parseCount(takeValue())
     else if (flag === '--color') options.color = parseColorMode(takeValue())
     else throw usageError(`Unknown ${flag.startsWith('-') ? 'flag' : 'argument'} ${flag}. ${DRAW_FLAGS}`)
+  }
+  if (options.branches.length > 0 && options.refs === undefined) {
+    throw usageError('--branch needs --refs <file>, because the log holds no branch names.')
   }
   return options
 }
@@ -94,24 +122,35 @@ function parseColorMode(value: string): ColorMode {
   return mode
 }
 
-async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<void> {
+async function draw(options: DrawOptions): Promise<void> {
+  const { refs: refsPath, branches, matching: matchingPath, firstParent, maxCount, color } = options
   if (isatty(0)) throw usageError(NO_INPUT)
-  const refs = refsPath === undefined ? new Uint8Array(0) : readRefs(refsPath)
+  const refs = refsPath === undefined ? new Uint8Array(0) : readInput('refs', refsPath)
+  const matching = matchingPath === undefined ? undefined : readInput('matching', matchingPath)
   // Node reads a folder as an empty stream.
   if (fstatSync(0).isDirectory()) throw new CommandError('Cannot read standard input, because it is a folder', 1)
   const loader = Graph.begin()
   for await (const chunk of process.stdin) loader.push(chunk)
   const graph = loader.finish(refs)
 
+  const heads = branches.length === 0 ? undefined : commitsNamed(graph, refs, branches, refsPath!)
   const labels = labelsOf(graph, refs)
   const bits = colorBits(color, terminalDepth())
-  const view = graph.view()
+  const view = viewOf(graph, { firstParent, ...(heads && { heads }), ...(matching && { matching }) }, matchingPath)
+  const missing = view.missingCount
+  if (missing > 0) {
+    const counted = missing === 1 ? 'commit' : 'commits'
+    const are = missing === 1 ? 'is' : 'are'
+    process.stderr.write(`${missing} ${counted} of ${matchingPath} ${are} not in the log.\n`)
+  }
+  const isFiltered = heads !== undefined || matching !== undefined || firstParent
+  if (isFiltered && view.rowCount === 0) process.stderr.write('No commit passes the filters.\n')
   const rows = Math.min(maxCount, view.rowCount)
   for (let start = 0; start < rows; ) {
     const end = Math.min(start + BATCH_ROWS, rows)
     const above = start === 0 ? 0 : 1
     const packed = view.pack(start - above, end - start + above)
-    const step = rowsAtOnce(widthOf(packed))
+    const step = rowsAtOnce(widthOf(packed, start - above))
     const isSplit = step < end - start
     for (; start < end; start += step) {
       const drawn = isSplit ? view.draw(start, Math.min(step, end - start)) : view.drawPacked(packed, above)
@@ -129,11 +168,10 @@ async function draw({ refs: refsPath, maxCount, color }: DrawOptions): Promise<v
   }
 }
 
-/** The number of columns of the widest row. A row that is too wide to draw is an error. */
-function widthOf(packed: Int32Array): number {
+/** The columns of the widest row of `packed`, which starts at view row `row`. A row too wide to draw is an error. */
+function widthOf(packed: Int32Array, row: number): number {
   let widest = 0
-  for (let at = 0; at < packed.length; ) {
-    const row = packed[at]!
+  for (let at = 0; at < packed.length; row++) {
     const end = at + ROW_INTS + packed[at + ROW_COUNT]! * ELEMENT_INTS
     for (at += ROW_INTS; at < end; at += ELEMENT_INTS) widest = Math.max(widest, packed[at + ELEMENT_COLUMN]! + 1)
     if (widest > MAX_COLUMNS) {
@@ -155,19 +193,48 @@ function terminalDepth(): number {
   return process.stdout.isTTY && !NO_COLOR ? process.stdout.getColorDepth(env) : 1
 }
 
-function readRefs(path: string): Uint8Array {
+function readInput(kind: 'refs' | 'matching', path: string): Uint8Array {
   try {
     return readFileSync(path)
   } catch {
-    throw new CommandError(`Cannot read refs file ${path}`, 1)
+    throw new CommandError(`Cannot read ${kind} file ${path}`, 1)
+  }
+}
+
+function refLines(refs: Uint8Array): [hash: string, name: string][] {
+  const lines = new TextDecoder().decode(refs).split('\n')
+  return lines.map((line) => {
+    // The parser takes off these two characters, and trim() would also take off others that a ref name can end with.
+    const [hash = '', name = ''] = line.replace(/[ \r]+$/, '').split(/ +/)
+    return [hash, name]
+  })
+}
+
+/** The commit of each name, which can be a full ref name, a local branch, a remote branch or a tag. */
+function commitsNamed(graph: Graph, refs: Uint8Array, names: readonly string[], refsPath: string): number[] {
+  const hashes = new Map(refLines(refs).flatMap(([hash, name]) => (name ? [[name, hash] as const] : [])))
+  return names.map((name) => {
+    const full = [name, `refs/heads/${name}`, `refs/remotes/${name}`, `refs/tags/${name}`].find((ref) => hashes.has(ref))
+    if (full === undefined) throw new CommandError(`No branch ${name} in ${refsPath}.`, 1)
+    const commit = graph.indexOf(hashes.get(full)!)
+    if (commit === undefined) throw new CommandError(`Branch ${name} points at a commit that is not in the log.`, 1)
+    return commit
+  })
+}
+
+function viewOf(graph: Graph, options: ViewOptions, matchingPath: string | undefined): View {
+  try {
+    return graph.view(options)
+  } catch (error) {
+    if (!(error instanceof EngineError) || error.code !== 'OutOfRange' || error.line === undefined) throw error
+    const hint = 'Write the file with: git log --no-show-signature --format=%H'
+    throw new CommandError(`Line ${error.line} of ${matchingPath} is not a commit hash. ${hint}`, 1)
   }
 }
 
 function labelsOf(graph: Graph, refs: Uint8Array): Map<number, string[]> {
   const labels = new Map<number, string[]>()
-  for (const line of new TextDecoder().decode(refs).split('\n')) {
-    // The parser takes off these two characters, and trim() would also take off others that a ref name can end with.
-    const [hash = '', name = ''] = line.replace(/[ \r]+$/, '').split(/ +/)
+  for (const [hash, name] of refLines(refs)) {
     const commit = graph.indexOf(hash)
     if (commit === undefined) continue
     const label = shortName(name)
