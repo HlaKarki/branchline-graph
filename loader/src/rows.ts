@@ -21,8 +21,9 @@ export interface Line {
 }
 
 export interface Row {
+  /** A commit number. It equals the row only in a view with no filter. */
   commit: number
-  /** The row of a branch tip: the first one, in the order of the lanes, that this commit can be reached from. */
+  /** The commit number of a branch tip: the first one, in the order of the lanes, that this commit can be reached from. */
   head: number
   dot: Dot
   lines: Line[]
