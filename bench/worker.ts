@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { timeFilters, type FilterRun } from './filters.ts'
 import { loadBaseline, loadWasm, now, between, type Load, type Time } from './loads.ts'
 import { Graph } from '../loader/dist/index.js'
 
@@ -41,8 +42,15 @@ function runStart(): StartRun {
 
 const [task = '', path = '', ...numbers] = process.argv.slice(2)
 const [count = 0, seed = 0, pieceBytes = 0] = numbers.map(Number)
+
+function run(): StartRun | FilterRun | EngineRun {
+  if (task === 'start') return runStart()
+  if (task === 'filters') return timeFilters(readFileSync(path), BigInt(seed), count)
+  return runLoads(task, path, count, seed, pieceBytes)
+}
+
 try {
-  console.log(JSON.stringify(task === 'start' ? runStart() : runLoads(task, path, count, seed, pieceBytes)))
+  console.log(JSON.stringify(run()))
 } catch (error) {
   console.error(error instanceof Error ? error.message.split('\n')[0] : String(error))
   process.exitCode = 1

@@ -1,3 +1,4 @@
+import { MATCHING_STEP, type FilterRun } from './filters.ts'
 import type { Records } from './history.ts'
 import type { Load, Time } from './loads.ts'
 import type { Machine } from './machine.ts'
@@ -25,6 +26,7 @@ export interface Measured {
   once: ByMode<ByEngine<EngineRun>>
   /** A process that reads the records and stops. */
   idle: ByEngine<EngineRun>
+  filters: FilterRun
 }
 
 type Clock = keyof Time
@@ -72,6 +74,12 @@ Compare the engines inside one mode only. The two modes give them different work
                  in both modes. Node itself is in two of them, so compare each one with the row for its input alone.
   Cold start     Compile is new WebAssembly.Module with the bytes of graph.wasm in memory. Start makes the instance, its
                  memory and an empty graph. V8 compiles most functions at their first call, which is in the first load.
+  Branches       The history has no refs, so the graph of this part gets a branch on the commits 10%, 20% and so on up
+                 to 90% of the way down the log. view({ heads }) and reachableFrom(heads) take those commits as heads.
+                 containingHeads asks which branches contain the last commit of the log.
+  matching       Every ${MATCHING_STEP}th commit of the log, from the newest, as the output of git log --format=%H.
+  Filtered       One new process makes and frees each view or answer, one call after another. The times do not
+                 include loading the graph, and nothing is drawn.
 `
 
 export function report(records: Records, machine: Machine, measured: Measured): string {
@@ -104,6 +112,7 @@ export function report(records: Records, machine: Machine, measured: Measured): 
     ]),
     memoryTable(measured),
     startLine(measured.starts),
+    filterTable(measured.filters),
     notesOn(rowsLabel, rows),
   ].join('\n')
 }
@@ -161,6 +170,20 @@ function startLine(starts: StartRun[]): string {
   }
   const heading = `Cold start of graph.wasm in milliseconds, the best of ${starts.length} new processes, and the range`
   return `${heading}\n${align([['CPU time', text('cpuNs')], ['Wall time', text('wallNs')]])}`
+}
+
+function filterTable({ stages }: FilterRun): string {
+  const calls = stages[0]!.times.length
+  const rows: Cells[] = [['', 'Answer', 'CPU time', 'Wall time']]
+  for (const { call, unit, answer, times } of stages) {
+    const text = (clock: Clock): string => rangeText(summarize(times.map((time) => time[clock])))
+    rows.push([call, `${answer.toLocaleString('en-US')} ${unit}`, text('cpuNs'), text('wallNs')])
+  }
+  const heading = 'Filtered views and commit questions, in WebAssembly only'
+  const warning =
+    'The native command and the TypeScript baseline have neither, so these times have no comparison.\n' +
+    `Times are in milliseconds: the best of ${calls} calls, and the range`
+  return `${heading}\n${warning}\n${align(rows)}`
 }
 
 function rangeText({ best, worst }: Summary): string {

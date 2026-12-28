@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { BenchError, TimeLimit, runChild } from './child.ts'
+import type { FilterRun } from './filters.ts'
 import { linuxRecords, madeUpRecords, openCache, repoRecords, type Records } from './history.ts'
 import type { Load } from './loads.ts'
 import { readMachine } from './machine.ts'
@@ -24,6 +25,7 @@ const HELP = `Usage: node bench/run.ts [options]
 
 Measures the native engine, the WebAssembly engine and a TypeScript baseline on one git history,
 first with the input in pieces and then with all of it at once.
+Then it times the filtered views and commit questions of the WebAssembly engine, which have no comparison.
 Without --repo or --commits it clones the commits of the Linux kernel once, about 900 MB.
 
   --repo <path>              Measure the history of a local repository, which stays as it is
@@ -116,13 +118,12 @@ function measure({ path }: Records, limit: TimeLimit): Measured {
     }),
   )
   const starts = Array.from({ length: LOADS }, () => runNode<StartRun>('graph.wasm', 'start'))
-  return {
-    timed,
-    starts,
-    once: forEachMode((mode) => forEachEngine((engine) => runEngine(engine, 1, mode))),
-    // No load: what the program and its input take on their own.
-    idle: forEachEngine((engine) => runEngine(engine, 0, 'whole')),
-  }
+  const once = forEachMode((mode) => forEachEngine((engine) => runEngine(engine, 1, mode)))
+  // No load: what the program and its input take on their own.
+  const idle = forEachEngine((engine) => runEngine(engine, 0, 'whole'))
+  console.error('Measuring the filtered views and commit questions of WebAssembly.')
+  const filters = runNode<FilterRun>('graph.wasm filters', 'filters', path, String(LOADS), String(HASH_SEED))
+  return { timed, starts, once, idle, filters }
 }
 
 /** Every load of every mode, because the way the input arrives must change no answer. */

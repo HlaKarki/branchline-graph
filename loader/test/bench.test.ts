@@ -58,6 +58,13 @@ test('measures a made-up history, and the three engines agree', async () => {
     expect(notes).toContain(`  ${name}  `)
   }
   expect(notes).toContain('  Order  ')
+  expect(numbers).toContain('Filtered views and commit questions, in WebAssembly only')
+  expect(numbers).toContain('so these times have no comparison')
+  expect(numbers).toMatch(/^view\(\{ matching \}\) +150 rows +\d/m)
+  for (const call of ['view({ heads })', 'view({ firstParent: true })', 'containingHeads(oldest)', 'reachableFrom(heads)']) {
+    expect(numbers).toContain(`\n${call}  `)
+  }
+  for (const name of ['Branches', 'matching']) expect(notes).toContain(`  ${name}  `)
   const measuring = [...err.matchAll(/^Measuring (.+), (?:streamed|one piece)\.$/gm)].map(([, engine]) => engine)
   expect(measuring).toEqual([...measuring.slice(0, 3), ...measuring.slice(0, 3)])
   expect(notes).toContain(measuring.slice(0, 3).join(', then '))
