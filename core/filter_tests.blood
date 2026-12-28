@@ -331,3 +331,61 @@ test "filter: arrays one element too short return TOO_SMALL" {
     assert shown.node == [99; 24]
     assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, [], [], mut shown.start[..6], mut shown.node[..10], mut shown.kind[..10]) == 10
 }
+
+test "filter: dashed link arrays one element too short return TOO_SMALL" {
+    let shown = new_shown()
+    let rows: [i32; 5] = [0, 1, 2, 3, 4]
+    let commits: [u32; 5] = [0, 1, 2, 3, 4]
+    let none: [i32; 5] = [-1; 5]
+
+    assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none[..4], none) == TOO_SMALL
+    assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none, none[..4]) == TOO_SMALL
+    assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, [], none) == TOO_SMALL
+    assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none, []) == TOO_SMALL
+
+    assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none[..4], none, mut shown.start, mut shown.node, mut shown.kind) == TOO_SMALL
+    assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none, none[..4], mut shown.start, mut shown.node, mut shown.kind) == TOO_SMALL
+    assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, [], none, mut shown.start, mut shown.node, mut shown.kind) == TOO_SMALL
+    assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none, [], mut shown.start, mut shown.node, mut shown.kind) == TOO_SMALL
+    assert shown.start == [99; 9]
+    assert shown.node == [99; 24]
+    assert shown.kind == [99; 24]
+}
+
+test "filter: a dashed link that does not point the right way is out of range" {
+    let shown = new_shown()
+    let rows: [i32; 5] = [0, 1, 2, 3, 4]
+    let commits: [u32; 5] = [0, 1, 2, 3, 4]
+    let none: [i32; 5] = [-1; 5]
+
+    let wrong_up: [[i32; 5]; 3] = [[0, -1, -1, -1, -1], [-1, 1, -1, -1, -1], [-1, -2, -1, -1, -1]]
+    for up in wrong_up {
+        assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, up, none) == OUT_OF_RANGE
+        assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, up, none, mut shown.start, mut shown.node, mut shown.kind) == OUT_OF_RANGE
+    }
+    let wrong_down: [[i32; 5]; 3] = [[0, -1, -1, -1, -1], [5, -1, -1, -1, -1], [-2, -1, -1, -1, -1]]
+    for down in wrong_down {
+        assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none, down) == OUT_OF_RANGE
+        assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, none, down, mut shown.start, mut shown.node, mut shown.kind) == OUT_OF_RANGE
+    }
+    assert shown.start == [99; 9]
+    assert shown.node == [99; 24]
+    assert shown.kind == [99; 24]
+}
+
+test "filter: a row lists its solid lines, then its dashed lines in ascending order, each line once" {
+    let shown = new_shown()
+    // Commits 3 and 4 of the diamond are hidden.
+    let rows: [i32; 5] = [0, 1, 2, -1, -1]
+    let commits: [u32; 3] = [0, 1, 2]
+    // Both walks make the line from row 0 to row 2, and row 2 gets its line to row 1 before that one.
+    let up: [i32; 3] = [-1, 0, 0]
+    let down: [i32; 3] = [2, 2, -1]
+    assert count_view_edges_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, up, down) == 10
+    assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, up, down, mut shown.start, mut shown.node[..9], mut shown.kind) == TOO_SMALL
+    assert shown.start == [99; 9]
+    assert build_view_checked(5, DIAMOND_START, DIAMOND_NODE, DIAMOND_KIND, [], rows, commits, up, down, mut shown.start, mut shown.node, mut shown.kind) == 10
+    assert shown.start[..5] == [0, 3, 7, 10, 99]
+    assert shown.node[..11] == [1, 1, 2, 0, 2, 0, 2, 1, 0, 1, 99]
+    assert shown.kind[..11] == [0, 1, 1, 0, 0, 1, 1, 0, 1, 1, 99]
+}
