@@ -133,8 +133,9 @@ export class Graph {
   }
 
   /**
-   * A new view with long lines hidden, as in JetBrains. It shows the whole graph, or the commits that pass
-   * every option. If it throws `TooLarge` or `OutOfRange`, the graph still works.
+   * A new view with long lines hidden, as in JetBrains. It shows the whole graph, or the part that the options
+   * keep. With `heads` and `firstParent`, the walk along first parents starts at the heads. `matching` then keeps
+   * only the commits that it names. If it throws `TooLarge` or `OutOfRange`, the graph still works.
    */
   view(options: ViewOptions = {}): View {
     this.#engine.assertLive()
@@ -194,7 +195,10 @@ export class Graph {
     return CommitSet.reachableFrom(this.#engine, this.#arrays, headsOf(heads, this.commitCount))
   }
 
-  /** Gives the memory back. Later calls on the graph or its views throw `EngineFailed`, except another `free`. */
+  /**
+   * Gives the memory back. Later calls on the graph, its views or its sets throw `EngineFailed`, except another
+   * `free`.
+   */
   free(): void {
     this.#engine.drop()
   }

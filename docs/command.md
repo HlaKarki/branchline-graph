@@ -21,21 +21,21 @@ You can load part of a history. The last commit then draws no line to a parent o
 | `--branch <name>` | Shows only the commits that a branch or tag contains. It needs `--refs`, and you can repeat it |
 | `--matching <file>` | Shows only the commits that the file lists |
 | `--first-parent` | Follows only the first parent of each commit, which hides the commits that merges brought in |
-| `--max-count <n>` | Prints only the first n commits that pass the filters. The whole input still loads |
+| `--max-count <n>` | Prints only the first n commits that the filters keep. The whole input still loads |
 | `--color auto\|always\|never` | `auto` is the default |
 | `--help` | Shows the flags and the Git commands |
 | `--version` | Shows the version |
 
-`--branch`, `--matching` and `--first-parent` are filters, and a commit has to pass each one that you give. A commit keeps its colour when you filter.
+`--branch`, `--matching` and `--first-parent` are filters, and they combine. With `--branch` and `--first-parent`, the walk along first parents starts at the branches that you name. `--matching` then keeps only the commits that the file lists. A commit keeps its colour when you filter.
 
 `--branch` takes a full ref name, a local branch, a remote branch such as `origin/main`, or a tag, and tries them in that order. `HEAD` works when the refs file has a HEAD line. With more than one `--branch`, you see what any of them contains.
 
-With `--first-parent` and no `--branch`, a merged branch that the refs file still names keeps its commits.
+With `--first-parent` and no `--branch`, a merged branch that the refs file still names keeps its commits. If the first parent of a commit is not in the input, `--first-parent` follows the next parent that is.
 
 To show the result of a search, write the matching file with Git and pass it to `--matching`:
 
 ```sh
-git log --all --no-show-signature --format=%H --author=<name> > found.txt
+git log --all --no-show-signature --format=%H --author='Jane Doe' > found.txt
 git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --matching found.txt
 ```
 

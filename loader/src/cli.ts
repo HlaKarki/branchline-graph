@@ -42,7 +42,7 @@ You can write the refs file with:
   ${REFS_LINE} > refs.txt
 
 You can write the matching file with a search, such as:
-  git log --all --no-show-signature --format=%H --author=<name> > found.txt
+  git log --all --no-show-signature --format=%H --author='Jane Doe' > found.txt
 `
 
 const NO_INPUT = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw`

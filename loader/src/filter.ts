@@ -11,7 +11,7 @@ export interface ViewOptions {
   heads?: readonly number[]
   /** The output of git log --no-show-signature --format=%H. Shows only these commits, joined by dashed lines. */
   matching?: Uint8Array
-  /** Follows only the first parent of each commit. With no heads it starts from every branch and every tip. */
+  /** Follows one parent of each commit, the first that is loaded. With no heads it starts from every branch and tip. */
   firstParent?: boolean
 }
 

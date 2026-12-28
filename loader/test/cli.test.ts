@@ -341,9 +341,9 @@ describe('the filters', () => {
   })
 
   test('--matching says which line is not a hash, with no stack trace', async () => {
-    const found = `commit ${id('1')}\nAuthor: Test <test@example.com>\n`
+    const found = `${id('1')}\ncommit ${id('1')}\nAuthor: Test <test@example.com>\n`
     const err =
-      'Line 1 of found.txt is not a commit hash. Write the file with: git log --no-show-signature --format=%H\n'
+      'Line 2 of found.txt is not a commit hash. Write the file with: git log --no-show-signature --format=%H\n'
     expect(await drawWith({ 'found.txt': found }, ['--matching', 'found.txt'])).toEqual({ code: 1, out: '', err })
   })
 

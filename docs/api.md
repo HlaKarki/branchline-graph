@@ -48,10 +48,13 @@ The main lane has the colour `null` because this example passes no refs. Pass th
 | `graph.commitCount` | The number of commits |
 | `graph.indexOf(hash)` | The number of a commit, or `undefined` if it is not loaded. It takes the full lowercase hash |
 | `graph.hashOf(index)` | The hash of a commit number, or `undefined` |
-| `graph.view(options?)` | A view of the whole graph, or of the commits that pass the options. It starts with long lines cut. See [Filtered views](#filtered-views) |
+| `graph.view(options?)` | A view of the whole graph, or of the part that the options keep. It starts with long lines cut. See [Filtered views](#filtered-views) |
 | `graph.children(index)` | The numbers of the commits that name a commit as a parent. See [Commit questions](#commit-questions) |
 | `graph.containingHeads(index)` | The commit numbers of the branches that contain a commit |
 | `graph.reachableFrom(heads)` | A `CommitSet` of the commits that the heads contain |
+| `set.size` | The number of commits in a `CommitSet` |
+| `set.has(index)` | Whether the set holds a commit number |
+| `set.free()` | Gives the memory of the set back |
 | `graph.free()` | Gives the memory of the graph, its views and its sets back |
 | `view.rowCount` | The number of rows |
 | `view.missingCount` | The number of lines in `matching` whose commit the graph does not hold, and 0 with no `matching` |
@@ -101,7 +104,7 @@ A call that fails throws an `EngineError` with one of these codes:
 | --- | --- | --- |
 | `BadRecord` | A line of the input is not `<hash> <commit time> <parent hashes>`, repeats a commit, or lists a commit below its parent. `line` has its number | Start a new loader |
 | `BadRef` | A line of the refs is not `<hash> <full ref name>`. `line` has its number | Start a new loader |
-| `TooLarge` | The graph needs more than `maxBytes`, or the system has no more memory | After `push` or `finish`, start a new loader. After a call on a graph, a view or a set, you can continue |
+| `TooLarge` | The graph needs more than `maxBytes`, or the system has no more memory | After `push` or `finish`, start a new loader. After a call on a graph or a view, you can continue |
 | `OutOfRange` | An argument has the wrong type or is outside its range, or a line of `matching` is not a commit hash, and then `line` has its number | Call again with a valid argument |
 | `EngineFailed` | `graph.wasm` cannot be read or started, the engine stopped, or you called something after `free` or `finish` | Read the message. If the engine stopped, load the graph again |
 
@@ -128,9 +131,9 @@ A filtered view shows part of the history, as the filters of the WebStorm Git lo
 | `matching` | The commits in a list, such as the result of a search. It takes the bytes of `git log --no-show-signature --format=%H` |
 | `firstParent` | With `true`, only the first parent of each commit is followed, so the commits that merges brought in are hidden |
 
-The options combine, and a commit must pass each one. Leave an option out to get no filter from it. An empty `heads` or `matching` gives a view of 0 rows.
+The options combine. With `heads` and `firstParent`, the walk along first parents starts at the heads. `matching` then keeps only the commits that it names. Leave an option out to get no filter from it. An empty `heads` or `matching` gives a view of 0 rows.
 
-With `firstParent` and no `heads`, the view starts from every branch and every commit with no child, so a merged branch that a ref still names keeps its commits.
+With `firstParent` and no `heads`, the walk starts at every branch and every commit with no child, so a merged branch that a ref still names keeps its commits. If the first parent of a commit is not in the input, `firstParent` follows the next parent that is.
 
 The lines of `matching` can name commits that the graph does not hold, for example when the search ran after the log. The view shows the others, and `view.missingCount` says how many lines it left out.
 
@@ -179,7 +182,7 @@ A filtered view gives each commit two numbers.
 
 The commit number is the position of the commit in the log. `row.commit`, `row.head`, `graph.indexOf`, `graph.hashOf`, the `heads` option, `children`, `containingHeads`, `reachableFrom` and `has` all use it.
 
-The view row is the position of the commit on screen in one view. `view.rows(start, count)`, `view.rowOf` and the ranges of `setLongLinesHidden` use it.
+The view row is the position of the commit on screen in one view. `view.rows(start, count)` and the ranges of `setLongLinesHidden` use it. `view.rowOf` takes a commit number and returns a view row.
 
 In a view with no filter the two are equal.
 
@@ -189,7 +192,7 @@ A commit number belongs to one graph. After you load the history again, the same
 
 `graph.children(index)` gives the commits that name a commit as a parent, ascending.
 
-`graph.containingHeads(index)` gives the commits of the branches that contain a commit, ascending, and a branch at that commit counts. A branch is a ref of HEAD, a local branch or a remote branch, and a tag does not count. The branches come from the refs that you pass to `finish`.
+`graph.containingHeads(index)` gives the commits of the branches that contain a commit, ascending, and a branch at that commit counts. A branch is a ref of HEAD, a local branch or a remote branch, and a tag does not count. A commit with several branches comes once. `origin/HEAD` does not count, and the `HEAD` of any other remote does. The branches come from the refs that you pass to `finish`.
 
 `graph.reachableFrom(heads)` gives a `CommitSet` of the commits that the heads contain, the heads included. `set.size` is how many, and `set.has(index)` asks about one. A set takes a byte of memory per commit until you call `set.free()`.
 
