@@ -11,7 +11,7 @@ It works out the column and the colour of every dot and line. Draw them in your 
 
 It is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. It loads the 1,531,081 commits of the Linux kernel in about half a second.
 
-Version 0.1.1 loads a history once and draws all of it. It cannot filter commits, collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
+Version 0.2.0 loads a history once. It draws all of it, or only what a filter keeps: the commits of some branches, the results of a search, or the history that first parents lead through. It cannot collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
 
 ## Install
 
@@ -45,7 +45,7 @@ The newest 7 commits of Git 2.48.0 print like this, in colour if your terminal h
 ● ↓  a60673e
 ```
 
-The first command saves your branches and tags. They give the lanes the order and the colours that the IDE shows. [docs/command.md](docs/command.md) has the flags and the meaning of each glyph.
+The first command saves your branches and tags. They give the lanes the order and the colours that the IDE shows. With `--branch`, `--matching` or `--first-parent`, the command prints only a part of the history. [docs/command.md](docs/command.md) has the flags and the meaning of each glyph.
 
 ## Use it in your program
 
@@ -65,11 +65,11 @@ for (const { commit, dot, lines } of unpackRows(view.rows(0, Math.min(view.rowCo
 graph.free()
 ```
 
-Each row has its commit, the column and the colour of its dot, and its lines to the rows above and below. [docs/api.md](docs/api.md) has every call, field and error.
+Each row has its commit, the column and the colour of its dot, and its lines to the rows above and below. A view can take the same filters as the command, and the graph can say which branches contain a commit. [docs/api.md](docs/api.md) has every call, field and error.
 
 ## Accuracy and speed
 
-Its rows are identical to those of the graph code in WebStorm 2026.3 on the 5 histories compared. The largest is the Linux kernel. [docs/jetbrains.md](docs/jetbrains.md) has the comparison and the 3 known differences.
+With no filter, its rows are identical to those of the graph code in WebStorm 2026.3 on the 5 histories compared. The largest is the Linux kernel. With a matching filter, a few rows can have other columns. [docs/jetbrains.md](docs/jetbrains.md) has the comparison and the 3 known differences.
 
 This is the CPU time to load the Linux kernel on an Apple M2 Max:
 

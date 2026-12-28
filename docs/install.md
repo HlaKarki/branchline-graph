@@ -82,13 +82,13 @@ If Blood does not find your Clang or your `wasm-ld`, set `BLOOD_CC` and `BLOOD_W
 4. Install the packed file. For the `branchline-graph` command, install it globally:
 
    ```sh
-   npm install --global ./branchline-graph-0.1.1.tgz
+   npm install --global ./branchline-graph-0.2.0.tgz
    ```
 
    To use it in your own program, run this in the folder of your project instead:
 
    ```sh
-   npm install <path to branchline-graph>/loader/branchline-graph-0.1.1.tgz
+   npm install <path to branchline-graph>/loader/branchline-graph-0.2.0.tgz
    ```
 
 The built package runs on Node `^20.16.0 || >=22.3.0` and has no dependencies.

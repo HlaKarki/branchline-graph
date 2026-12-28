@@ -12,8 +12,9 @@ Commit: e1b5653ac017b94f518479abd5c943349709fc6b
 The code and the test histories come from these parts of that repository:
 
   platform/vcs-log/graph
-    The graph builder, the lane order, the row generator, the colours and
-    some of the tests, with their data.
+    The graph builder, the lane order, the row generator, the colours, the
+    filters, the questions about commits and some of the tests, with their
+    data.
   platform/vcs-log/impl
     The colours and the order of the branch tips.
   plugins/git4idea/backend

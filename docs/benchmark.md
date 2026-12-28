@@ -1,6 +1,6 @@
 # Benchmark
 
-`node bench/run.ts` loads the history of the Linux kernel in 3 engines: the native build, the WebAssembly file under Node, and a TypeScript baseline that parses the records, builds the edges and orders the lanes, but does not sort the branch tips, pick colours or make rows. The first run downloads about 900 MB. `node bench/run.ts --commits 100000` measures a made-up history and downloads nothing. Run `scripts/check.sh` first, because the benchmark needs its builds.
+`node bench/run.ts` loads the history of the Linux kernel in 3 engines: the native build, the WebAssembly file under Node, and a TypeScript baseline that parses the records, builds the edges and orders the lanes, but does not sort the branch tips, pick colours or make rows. The first run downloads about 900 MB. `node bench/run.ts --commits 100000` measures a made-up history and downloads nothing. Run `scripts/check.sh` first, because the benchmark needs its builds. After the loads, it times the [filtered views and commit questions](#filtered-views-and-commit-questions) of the WebAssembly engine.
 
 The table is from commit `555405a`, on an Apple M2 Max with 12 cores. The command names the newest commit to load, so you can load the same history:
 
@@ -157,3 +157,26 @@ Compare the engines inside one mode only. The two modes give them different work
 ```
 
 </details>
+
+## Filtered views and commit questions
+
+The TypeScript baseline and the native command have no filters and answer no questions about commits, so these times have no comparison. They say how long a call takes in WebAssembly, and nothing about how fast another engine would be.
+
+They come from a later run than the table above, on the same history and the same Mac, at commit `2f92986`. The load average was 8.5 at its start. That run was busier: its best streamed loads took 0.30 s in native Blood, 0.41 s in WebAssembly and 0.44 s in TypeScript. So the load times on this page are still those of the earlier run.
+
+| Call | Answer | Best CPU time | Worst CPU time |
+| --- | --- | --- | --- |
+| `view({ heads })` | 1,355,523 rows | 66.9 ms | 116 ms |
+| `view({ matching })` | 76,555 rows | 71.0 ms | 98.9 ms |
+| `view({ firstParent: true })` | 78,548 rows | 47.8 ms | 58.5 ms |
+| `containingHeads` | 9 branches | 14.5 ms | 25.2 ms |
+| `reachableFrom` | 1,355,523 commits | 13.7 ms | 14.1 ms |
+
+Each call ran 5 times on one loaded graph, one after another in one process. The times do not include loading the graph, and nothing is drawn.
+
+The history comes with no refs, so this part chooses its own heads, the same ones in every run:
+
+- A branch points at each of the commits 10%, 20% and so on up to 90% of the way down the log. `view({ heads })` and `reachableFrom` take those 9 commits as heads.
+- `matching` holds every 20th commit of the log, from the newest, 76,555 in all.
+- `firstParent` has no `heads`, so it starts from the 9 branches and from every commit with no child.
+- `containingHeads` asks which of the 9 branches contain the last commit of the log.
