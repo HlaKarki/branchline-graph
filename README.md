@@ -1,21 +1,13 @@
 # Branchline graph
 
-Branchline graph draws the commit graph of a Git repository, with lanes and colours similar to the Git log in JetBrains IDEs.
+Branchline graph turns the output of `git log` into a commit graph like the one in JetBrains IDEs.
 
-```
-●  fbe8d30 (tag: v2.48.0)
-●  b28fb93
-├─╮
-● │  3ae3564
-├─╮╲
-│ ● │  64f3ff3
-│ │ ●  e7fb2ca
-│ │ ●  1fbb8d7
-├─╯╱
-● ↓  a60673e
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HlaKarki/branchline-graph/main/docs/graph-dark.svg">
+  <img src="https://raw.githubusercontent.com/HlaKarki/branchline-graph/main/docs/graph-light.svg" width="860" alt="14 commits of Git's own history. Coloured lanes split at each merge and join again at the shared parent, beside the tag, subject and short hash of each commit.">
+</picture>
 
-You give it the output of `git log`. It tells you where each dot and each line of the graph goes, and in which colour. Use it as a library to draw the graph in your own program, or as a command to print the graph in a terminal. The picture above is the command on the newest 7 commits of Git 2.48.0.
+It works out the column and the colour of every dot and line. Draw them in your own program, or let the command print the graph in a terminal. The picture is the history of Git 2.31.7, drawn from the engine's rows by [scripts/draw-picture.ts](scripts/draw-picture.ts).
 
 It is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. It loads the 1,531,081 commits of the Linux kernel in about half a second.
 
@@ -36,6 +28,21 @@ Run these in a Git repository:
 ```sh
 git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)' > refs.txt
 git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --refs refs.txt
+```
+
+The newest 7 commits of Git 2.48.0 print like this, in colour if your terminal has it:
+
+```
+●  fbe8d30 (tag: v2.48.0)
+●  b28fb93
+├─╮
+● │  3ae3564
+├─╮╲
+│ ● │  64f3ff3
+│ │ ●  e7fb2ca
+│ │ ●  1fbb8d7
+├─╯╱
+● ↓  a60673e
 ```
 
 The first command saves your branches and tags. They give the lanes the order and the colours that the IDE shows. [docs/command.md](docs/command.md) has the flags and the meaning of each glyph.
@@ -74,7 +81,7 @@ This is the CPU time to load the Linux kernel on an Apple M2 Max:
 
 Native Blood was the fastest in every load. WebAssembly and the baseline are too close to compare, and the baseline does less work: it makes no rows and picks no colours. [docs/benchmark.md](docs/benchmark.md) has the method and the full output.
 
-Everything ran on macOS on Apple silicon only. [docs/development.md](docs/development.md) lists what is not tested, and says how to work on the engine.
+The tests pass on macOS on Apple silicon and on Linux x64. The comparison and the benchmark ran on macOS only. [docs/development.md](docs/development.md) lists what is not tested, and says how to work on the engine.
 
 ## Licence and credit
 
