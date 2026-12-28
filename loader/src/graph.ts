@@ -1,4 +1,4 @@
-import { WasmArray } from './array.js'
+import { ArrayGroup, WasmArray } from './array.js'
 import { assertNumber, isCount, isTypedArray, isWasmSource, outOfRange, type WasmSource } from './check.js'
 import {
   BAD_INPUT,
@@ -15,6 +15,7 @@ import {
 } from './core.js'
 import { assertMade, Engine, type ArrayPart } from './engine.js'
 import { EngineError } from './errors.js'
+import { buildFilter, filterOf, type ViewOptions } from './filter.js'
 import { View } from './view.js'
 import { packagedWasm } from './wasm.js'
 
@@ -39,7 +40,7 @@ export type EdgeList = readonly [rows: bigint, start: ArrayPart, node: ArrayPart
 
 /** What a graph and its views read. None of these arrays moves after `finish`. */
 export interface GraphArrays {
-  readonly st: ArrayPart
+  readonly st: WasmArray<BigUint64Array>
   readonly keys: ArrayPart
   readonly hashSeed: bigint
   readonly table: ArrayPart
@@ -50,6 +51,10 @@ export interface GraphArrays {
   readonly headNodes: ArrayPart
   readonly headLayout: ArrayPart
   readonly headColor: ArrayPart
+  /** The commit of each branch ref. */
+  readonly branchRows: ArrayPart
+  /** The commits that a walk of the whole graph starts from: each one with a branch ref or with no child. */
+  readonly walkedHeads: ArrayPart
 }
 
 const DEFAULT_MAX_BYTES = 2 * 1024 ** 3
@@ -129,10 +134,24 @@ export class Graph {
     return String.fromCharCode(...this.#hashText.values.subarray(0, length))
   }
 
-  /** A new view with long lines hidden, as in JetBrains. If it throws `TooLarge`, the graph still works. */
-  view(): View {
+  /**
+   * A new view with long lines hidden, as in JetBrains. It shows the whole graph, or the commits that pass
+   * every option. If it throws `TooLarge` or `OutOfRange`, the graph still works.
+   */
+  view(options: ViewOptions = {}): View {
     this.#engine.assertLive()
-    return View.make(this.#engine, this.commitCount, this.#arrays)
+    const filter = filterOf(options, this.commitCount)
+    const owned = new ArrayGroup(this.#engine)
+    try {
+      const { edges, layoutIndex } = this.#arrays
+      const arrays = filter
+        ? buildFilter(this.#engine, this.#arrays, filter, owned)
+        : { rowCount: this.commitCount, edges, layoutOfRow: layoutIndex, missingCount: 0 }
+      return View.make(this.#engine, this.#arrays, arrays, owned)
+    } catch (error) {
+      owned.free()
+      throw error
+    }
   }
 
   /** Gives the memory back. Later calls on the graph or its views throw `EngineFailed`, except another `free`. */
@@ -343,6 +362,9 @@ export class GraphLoader {
       sorted.need,
     )
 
+    const branches = new WasmArray(engine, Uint32Array, refCount)
+    const branchCount = engine.callOrFail('bg_list_branches', refEntries, BigInt(refCount), branches)
+
     const layoutIndex = new WasmArray(engine, Uint32Array, commits)
     const headNodes = new WasmArray(engine, Uint32Array, walked)
     const headLayout = new WasmArray(engine, Uint32Array, walked)
@@ -358,8 +380,10 @@ export class GraphLoader {
     )
     const headColor = new WasmArray(engine, Int32Array, important)
     engine.callOrFail('bg_color_heads', names, refEntries, BigInt(refCount), headNodes.first(important), headColor)
-    for (const array of [heads, names, refEntries, sorted.output, sorted.scratch, sorted.need, stack]) array.free()
+    for (const array of [heads, names, refEntries, sorted.scratch, sorted.need, stack]) array.free()
     return {
+      branchRows: branches.first(branchCount),
+      walkedHeads: sorted.output.first(walked),
       layoutIndex,
       headNodes: headNodes.first(important),
       headLayout: headLayout.first(important),

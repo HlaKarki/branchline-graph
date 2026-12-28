@@ -335,6 +335,30 @@ pub fn sample_widths(
     rows.to_i64()
 }
 
+/// Replaces the view row at the start of each packed row in the first `words` integers with its commit number.
+/// Call it after `color_rows`, which reads the view row there.
+pub fn name_rows(mut packed: [i32], words: u64, node_of_row: [u32]) -> i64 {
+    if packed.len() < words {
+        return TOO_SMALL
+    }
+    let at: u64 = 0
+    while at < words {
+        if words - at < ROW_INTS {
+            return OUT_OF_RANGE
+        }
+        let row = packed[at]
+        let count = packed[at + ROW_COUNT]
+        let first = at + ROW_INTS
+        if row < 0 || row.to_u64() >= node_of_row.len()
+            || count < 0 || count.to_u64() > (words - first) / ELEMENT_INTS {
+            return OUT_OF_RANGE
+        }
+        packed[at] = node_of_row[row.to_u64()].to_i32()
+        at = first + count.to_u64() * ELEMENT_INTS
+    }
+    0
+}
+
 priv fn new_limits(long_edge: u32, visible_part: u32, arrow_edge: u32) -> Limits {
     Limits {
         long_edge: long_edge.to_u64()

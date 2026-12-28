@@ -38,6 +38,11 @@ priv fn small(row: u64, mut found: RowEdges) -> i64 {
     edges_in_row_checked(5, START, NODE, KIND, row, mut found.out, mut found.need)
 }
 
+@budget(max_heap_allocs: 0)
+priv fn name_rows_checked(mut packed: [i32], words: u64, node_of_row: [u32]) -> i64 {
+    name_rows(mut packed, words, node_of_row)
+}
+
 priv struct LongGraph {
     start: [u32; 3001]
     node: [i32; 6002]
@@ -447,6 +452,35 @@ test "gen_rows and sample_widths return a code for any array contents" {
     }
     assert done > 0
     assert refused > 0
+}
+
+// Two rows of a filtered view, with view row 2 holding one element and view row 0 holding none.
+const VIEW_PACKED: [i32; 14] = [2, 7, 1, 9, 9, 9, 9, 9, 9, 9, 9, 0, 8, 0]
+
+test "name_rows replaces each view row with its commit number" {
+    let packed: [i32; 14] = VIEW_PACKED
+    assert name_rows_checked(mut packed, 14, [4, 5, 6]) == 0
+    assert packed == [6, 7, 1, 9, 9, 9, 9, 9, 9, 9, 9, 4, 8, 0]
+}
+
+test "name_rows touches nothing past the words it was given" {
+    let packed: [i32; 14] = VIEW_PACKED
+    assert name_rows_checked(mut packed, 11, [4, 5, 6]) == 0
+    assert packed == [6, 7, 1, 9, 9, 9, 9, 9, 9, 9, 9, 0, 8, 0]
+    assert name_rows_checked(mut packed, 0, [4, 5, 6]) == 0
+    assert packed == [6, 7, 1, 9, 9, 9, 9, 9, 9, 9, 9, 0, 8, 0]
+}
+
+test "name_rows refuses an array that is too small and rows that are not of the view" {
+    let packed: [i32; 14] = VIEW_PACKED
+    assert name_rows_checked(mut packed[..13], 14, [4, 5, 6]) == TOO_SMALL
+    assert packed == VIEW_PACKED
+    assert name_rows_checked(mut packed, 14, [4, 5]) == OUT_OF_RANGE
+    assert name_rows_checked(mut packed, 13, [4, 5, 6]) == OUT_OF_RANGE
+    let negative: [i32; 3] = [-1, 0, 0]
+    assert name_rows_checked(mut negative, 3, [4]) == OUT_OF_RANGE
+    let long: [i32; 3] = [0, 0, 1]
+    assert name_rows_checked(mut long, 3, [4]) == OUT_OF_RANGE
 }
 
 test "sample_widths counts the lines and the arrows of each row" {

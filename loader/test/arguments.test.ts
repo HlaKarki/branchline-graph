@@ -109,6 +109,66 @@ describe('a value of the wrong type throws OutOfRange with what the call takes, 
     expectRefusals('unpackRows takes the Int32Array that rows returns', isInts, unpackRows)
     expectRefusals('A colour number must be an integer of 32 bits', isNumber, colorOf)
   })
+
+  test('view', () => {
+    const graph = load()
+    const isObject = (value: unknown) => isUndefined(value) || (typeof value === 'object' && value !== null)
+    expectRefusals('The options must be an object', isObject, (value) => graph.view(value))
+    const isArray = (value: unknown) => isUndefined(value) || Array.isArray(value)
+    expectRefusals('heads takes an array of commit numbers', isArray, (heads) => graph.view({ heads }))
+    const isBytes = (value: unknown) => isUndefined(value) || value instanceof Uint8Array
+    const rule = 'matching takes the output of git log --format=%H as a Uint8Array'
+    expectRefusals(rule, isBytes, (matching) => graph.view({ matching }))
+    const isBoolean = (value: unknown) => isUndefined(value) || typeof value === 'boolean'
+    expectRefusals('firstParent takes true or false', isBoolean, (firstParent) => graph.view({ firstParent }))
+    expect(graph.view({ heads: [0], firstParent: true }).rowCount).toBe(2)
+  })
+})
+
+test('view refuses a head that is not a commit number of the graph, and the graph still works', () => {
+  const graph = load()
+  const heads: [value: unknown, text: string][] = [
+    [-1, '-1'],
+    [1.5, '1.5'],
+    [NaN, 'NaN'],
+    [graph.commitCount, '2'],
+    ['0', 'a string'],
+    [0n, '0n'],
+    [undefined, 'undefined'],
+  ]
+  for (const [head, text] of heads) {
+    const { code, message } = errorOf(() => graph.view({ heads: [0, head as number] }))
+    expect({ code, message }).toEqual({
+      code: 'OutOfRange',
+      message: `A head must be a commit number of this graph, not ${text}.`,
+    })
+  }
+  const sparse = Object.assign(new Array<number>(2), { 1: 0 })
+  expect(() => graph.view({ heads: sparse })).toThrow('A head must be a commit number of this graph, not undefined.')
+  expect(graph.view({ heads: [1, 1] }).rowCount).toBe(1)
+})
+
+test('view names the first line of matching that is not a hash, and the graph still works', () => {
+  const graph = load()
+  const [first] = HASHES
+  const lines: [text: string, line: number][] = [
+    ['nope', 1],
+    [`${first}\n\n${first.toUpperCase()}\n`, 3],
+    [`${first}\n${'a'.repeat(64)}\n`, 2],
+    [`${first} ${first}`, 1],
+    [` ${first}`, 1],
+    [`${first}\n${first}\0`, 2],
+    ['\0\0\0\0', 1],
+  ]
+  for (const [text, line] of lines) {
+    const error = errorOf(() => graph.view({ matching: bytesOf(text) }))
+    expect({ code: error.code, line: error.line, message: error.message }).toEqual({
+      code: 'OutOfRange',
+      line,
+      message: `Line ${line} of matching is not a commit hash. Write it with: git log --no-show-signature --format=%H`,
+    })
+  }
+  expect(graph.view({ matching: Buffer.from(`${first}\n`) }).rowCount).toBe(1)
 })
 
 test('colorOf refuses a number that is not an integer of 32 bits', () => {

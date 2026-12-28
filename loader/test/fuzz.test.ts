@@ -1,8 +1,8 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { ELEMENT_DOWN, ELEMENT_INTS, ELEMENT_UP, FLAG_DOWN, FLAG_LINE, NONE, ROW_COUNT, ROW_INTS } from '../src/core.js'
 import { Engine } from '../src/engine.js'
-import { EngineError, Graph } from '../src/index.js'
-import { Random, makeHistory } from './history.js'
+import { EngineError, Graph, unpackRows, type View, type ViewOptions } from '../src/index.js'
+import { Random, makeHistory, type History } from './history.js'
 import { bytesOf, wasm } from './support.js'
 
 const INPUTS = 2000
@@ -237,24 +237,42 @@ describe(`${INPUTS} seeded inputs`, () => {
   }, LIMIT_MS)
 })
 
-test('a freed view gives back every byte it took', () => {
+test('a freed view gives back every byte it took, and so does a view that a bad line stops', () => {
   const allocs = spyOn(Engine.prototype, 'alloc')
   const frees = spyOn(Engine.prototype, 'free')
+  const expectAllFreed = () => {
+    expect(bytesOfCalls(allocs.mock.calls, 0)).toBeGreaterThan(0)
+    expect(bytesOfCalls(allocs.mock.calls, 0)).toBe(bytesOfCalls(frees.mock.calls, 1))
+  }
   try {
     for (let seed = 0; seed < 50; seed++) {
-      const { log, refs } = makeHistory(seed, 200)
+      const { log, refs, hashes } = makeHistory(seed, 200)
+      const matching = bytesOf(hashes.filter((_, commit) => commit % 2 === 0).join('\n'))
+      const filters: ViewOptions[] = [
+        {},
+        { heads: [0, 100] },
+        { matching },
+        { firstParent: true },
+        { heads: [0], matching, firstParent: true },
+      ]
       try {
         const graph = load(bytesOf(log), bytesOf(refs), seed, new Random(seed))
+        for (const options of filters) {
+          allocs.mockClear()
+          frees.mockClear()
+          const view = graph.view(options)
+          view.rows(0, Math.min(50, view.rowCount))
+          view.setLongLinesHidden(false)
+          view.rows(0, view.rowCount)
+          expect(view.recommendedWidth).toBeGreaterThanOrEqual(0)
+          view.free()
+          expectAllFreed()
+        }
         allocs.mockClear()
         frees.mockClear()
-        const view = graph.view()
-        view.rows(0, 50)
-        view.setLongLinesHidden(false)
-        view.rows(0, 200)
-        expect(view.recommendedWidth).toBeGreaterThan(0)
-        view.free()
-        expect(bytesOfCalls(allocs.mock.calls, 0)).toBeGreaterThan(0)
-        expect(bytesOfCalls(allocs.mock.calls, 0)).toBe(bytesOfCalls(frees.mock.calls, 1))
+        const bad = bytesOf(`${hashes[0]}\n${hashes[1]}\nnot a hash\n`)
+        expect(() => graph.view({ heads: [0], matching: bad, firstParent: true })).toThrow('Line 3 of matching')
+        expectAllFreed()
         graph.free()
       } catch (cause) {
         throw new Error(`Seed ${seed}, 200 commits: ${(cause as Error).message}`, { cause })
@@ -264,6 +282,96 @@ test('a freed view gives back every byte it took', () => {
     allocs.mockRestore()
     frees.mockRestore()
   }
+}, LIMIT_MS)
+
+/** Mostly commits of the graph, with unknown ones, lines that are no hash and, now and then, changed or random bytes. */
+function makeMatching(random: Random, hashes: readonly string[]): Uint8Array {
+  if (random.below(16) === 0) return randomBytes(random)
+  const digits = hashes[0]!.length
+  const lines = Array.from({ length: random.below(40) }, () => {
+    const roll = random.below(40)
+    if (roll === 0) return random.hash(digits === 40 ? 64 : 40)
+    if (roll < 4) return random.hash(digits)
+    if (roll < 6) return ''
+    return random.pick(hashes)
+  })
+  const bytes = bytesOf(lines.join(random.pick(['\n', '\r\n'])))
+  return random.below(4) === 0 ? changeByte(bytes, random) : bytes
+}
+
+type Filtered = { commits: number[]; missingCount: number } | { code: 'OutOfRange'; line: number }
+
+/** What a view of a history must hold, worked out apart from the core. */
+function filteredOf({ log, refs, hashes }: History, { heads, matching, firstParent }: ViewOptions): Filtered {
+  const commitOf = new Map(hashes.map((hash, commit) => [hash, commit]))
+  const parents = log
+    .trimEnd()
+    .split('\n')
+    .map((line) => line.split(' ').slice(2).flatMap((parent) => commitOf.get(parent) ?? []))
+
+  let missingCount = 0
+  const matched = new Set<number>()
+  for (const [i, fields] of fieldsOf(matching ?? new Uint8Array(0)).entries()) {
+    if (!fields) continue
+    const [hash = '', ...others] = fields
+    if (others.length > 0 || !HASH.test(hash) || hash.length !== hashes[0]!.length) return { code: 'OutOfRange', line: i + 1 }
+    const commit = commitOf.get(hash)
+    if (commit === undefined) missingCount++
+    else matched.add(commit)
+  }
+
+  const branches = refs.split('\n').flatMap((line) => {
+    const [hash = '', name = ''] = line.split(' ')
+    return /^refs\/(?:heads|remotes)\//.test(name) ? [commitOf.get(hash)!] : []
+  })
+  const childless = new Set(hashes.keys())
+  for (const own of parents) for (const parent of own) childless.delete(parent)
+  const reached = new Set(heads ?? (firstParent ? [...branches, ...childless] : hashes.keys()))
+  // A parent is always below its child, so a set that is read in order also visits what is added to it.
+  for (let commit = 0; commit < hashes.length; commit++) {
+    if (!reached.has(commit)) continue
+    for (const parent of firstParent ? parents[commit]!.slice(0, 1) : parents[commit]!) reached.add(parent)
+  }
+
+  const commits = [...hashes.keys()].filter((commit) => reached.has(commit) && (!matching || matched.has(commit)))
+  return { commits, missingCount }
+}
+
+test(`${INPUTS} seeded filters each end in the view of their commits or in OutOfRange on their first bad line`, () => {
+  const counts = { view: 0, OutOfRange: 0 }
+  for (let seed = 0; seed < INPUTS / 10; seed++) {
+    const random = new Random(seed)
+    const history = makeHistory(seed, 1 + random.below(80))
+    const graph = load(bytesOf(history.log), bytesOf(history.refs), seed, random)
+    for (let round = 0; round < 10; round++) {
+      const options: ViewOptions = {}
+      if (random.below(4) > 0) options.matching = makeMatching(random, history.hashes)
+      if (random.below(3) === 0) {
+        options.heads = Array.from({ length: random.below(4) }, () => random.below(history.hashes.length))
+      }
+      if (random.below(2) === 0) options.firstParent = true
+      const expected = filteredOf(history, options)
+      try {
+        let view: View
+        try {
+          view = graph.view(options)
+        } catch (error) {
+          if (!(error instanceof EngineError) || !('code' in expected)) throw error
+          expect({ code: error.code, line: error.line }).toEqual(expected)
+          counts.OutOfRange++
+          continue
+        }
+        const commits = unpackRows(view.rows(0, view.rowCount)).map(({ commit }) => commit)
+        expect<Filtered>({ commits, missingCount: view.missingCount }).toEqual(expected)
+        view.draw(0, view.rowCount)
+        view.free()
+        counts.view++
+      } catch (cause) {
+        throw new Error(`Seed ${seed}, round ${round}: ${(cause as Error).message}`, { cause })
+      }
+    }
+  }
+  for (const count of Object.values(counts)) expect(count).toBeGreaterThan(INPUTS / 10)
 }, LIMIT_MS)
 
 describe('a log with', () => {

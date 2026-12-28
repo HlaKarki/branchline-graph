@@ -15,6 +15,8 @@ export const MAX_HASH_BYTES = 32
 export const SHORTEST_HASH_FIELD = 41
 export const SHORTEST_REF_LINE = 43
 export const REF_INTS = 5
+export const MARK_REACHED = 1
+export const MARK_MATCHED = 2
 
 export type LineLimits = readonly [longEdge: number, visiblePart: number, arrowEdge: number]
 export const HIDDEN_LIMITS: LineLimits = [30, 1, 2 ** 31 - 1]

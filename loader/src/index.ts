@@ -1,5 +1,6 @@
 export { colorOf } from './color.js'
 export { EngineError, type ErrorCode } from './errors.js'
+export type { ViewOptions } from './filter.js'
 export { Graph, GraphLoader, type BeginOptions } from './graph.js'
 export { unpackRows, type Dot, type Line, type Row } from './rows.js'
 export { View, type RowRange } from './view.js'

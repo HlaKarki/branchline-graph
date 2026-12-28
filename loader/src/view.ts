@@ -1,9 +1,9 @@
-import { WasmArray } from './array.js'
+import { ArrayGroup, WasmArray } from './array.js'
 import { assertNumber, isCount, outOfRange } from './check.js'
 import { HIDDEN_LIMITS, SHOWN_LIMITS, type LineLimits } from './core.js'
-import { assertMade, type Engine } from './engine.js'
+import { assertMade, type ArrayPart, type Engine } from './engine.js'
 import { EngineError } from './errors.js'
-import type { GraphArrays } from './graph.js'
+import type { EdgeList, GraphArrays } from './graph.js'
 import { textLines } from './text.js'
 import { recommendedWidth } from './width.js'
 
@@ -13,11 +13,25 @@ export interface RowRange {
   end: number
 }
 
+/** The rows that a view shows. A view of the whole graph has no row arrays, as each commit is in its own row. */
+export interface ViewArrays {
+  readonly rowCount: number
+  readonly edges: EdgeList
+  readonly layoutOfRow: ArrayPart
+  readonly nodeOfRow?: ArrayPart
+  readonly rowOfNode?: WasmArray<Int32Array>
+  readonly missingCount: number
+}
+
 /** The rows of a graph, ready to draw. Make one with `graph.view()`. */
 export class View {
   readonly rowCount: number
+  /** The number of lines in `matching` whose commit the graph does not hold. */
+  readonly missingCount: number
   readonly #engine: Engine
-  readonly #arrays: GraphArrays
+  readonly #graph: GraphArrays
+  readonly #view: ViewArrays
+  readonly #owned: ArrayGroup
   readonly #packed: WasmArray<Int32Array>
   readonly #cells: WasmArray<Int32Array>
   readonly #scratch: WasmArray<Int32Array>
@@ -26,20 +40,23 @@ export class View {
   #width: number | undefined
   #freed = false
 
-  private constructor(engine: Engine, rowCount: number, arrays: GraphArrays) {
+  private constructor(engine: Engine, graph: GraphArrays, view: ViewArrays, owned: ArrayGroup) {
     assertMade(engine, 'Make a View with graph.view().')
-    this.rowCount = rowCount
+    this.rowCount = view.rowCount
+    this.missingCount = view.missingCount
     this.#engine = engine
-    this.#arrays = arrays
-    this.#packed = new WasmArray(engine, Int32Array)
-    this.#cells = new WasmArray(engine, Int32Array)
-    this.#scratch = new WasmArray(engine, Int32Array)
-    this.#need = new WasmArray(engine, BigUint64Array, 2)
+    this.#graph = graph
+    this.#view = view
+    this.#owned = owned
+    this.#packed = owned.make(Int32Array)
+    this.#cells = owned.make(Int32Array)
+    this.#scratch = owned.make(Int32Array)
+    this.#need = owned.make(BigUint64Array, 2)
   }
 
   /** @internal */
-  static make(engine: Engine, rowCount: number, arrays: GraphArrays): View {
-    return new View(engine, rowCount, arrays)
+  static make(engine: Engine, graph: GraphArrays, view: ViewArrays, owned: ArrayGroup): View {
+    return new View(engine, graph, view, owned)
   }
 
   /**
@@ -115,12 +132,13 @@ export class View {
   }
 
   #packRows(start: number, count: number): number {
-    const { edges, layoutIndex, headNodes, headLayout, headColor } = this.#arrays
+    const { headNodes, headLayout, headColor } = this.#graph
+    const { edges, layoutOfRow, nodeOfRow } = this.#view
     const words = this.#engine.callSized(
       'bg_gen_rows',
       { output: this.#packed, scratch: this.#scratch, need: this.#need },
       ...edges,
-      layoutIndex,
+      layoutOfRow,
       BigInt(start),
       BigInt(count),
       ...this.#limits,
@@ -128,15 +146,20 @@ export class View {
       this.#packed,
       this.#need,
     )
-    this.#engine.callOrFail('bg_color_rows', this.#packed, BigInt(words), layoutIndex, headNodes, headLayout, headColor)
+    this.#engine.callOrFail('bg_color_rows', this.#packed, BigInt(words), layoutOfRow, headNodes, headLayout, headColor)
+    if (nodeOfRow) this.#engine.callOrFail('bg_name_rows', this.#packed, BigInt(words), nodeOfRow)
     return words
   }
 
-  /** The row of a commit number, or undefined for a number that is not one. */
+  /** The row of a commit number, or undefined for a number that is not one and for a commit that the view hides. */
   rowOf(index: number): number | undefined {
     this.#assertOpen()
     assertNumber(index, 'A commit number')
-    return isCount(index) && index < this.rowCount ? index : undefined
+    if (!isCount(index)) return undefined
+    const { rowOfNode } = this.#view
+    if (!rowOfNode) return index < this.rowCount ? index : undefined
+    const row = rowOfNode.values[index]
+    return row !== undefined && row >= 0 ? row : undefined
   }
 
   /** Hides or shows the middle of long lines, and returns the rows to draw again. */
@@ -153,8 +176,7 @@ export class View {
   free(): void {
     if (this.#freed) return
     this.#freed = true
-    if (!this.#engine.isLive) return
-    for (const array of [this.#packed, this.#cells, this.#scratch, this.#need]) array.free()
+    this.#owned.free()
   }
 
   get #limits(): LineLimits {
@@ -173,7 +195,7 @@ export class View {
       const count = this.#engine.callSized(
         'bg_sample_widths',
         { output: widths, scratch, need: this.#need },
-        ...this.#arrays.edges,
+        ...this.#view.edges,
         ...this.#limits,
         widths,
         scratch,

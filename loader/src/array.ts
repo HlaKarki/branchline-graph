@@ -72,3 +72,25 @@ export class WasmArray<T extends Elements = Elements> implements ArrayPart {
     return length * this.#type.BYTES_PER_ELEMENT
   }
 }
+
+/** Arrays that are freed together. */
+export class ArrayGroup {
+  readonly #engine: Engine
+  readonly #arrays: WasmArray[] = []
+
+  constructor(engine: Engine) {
+    this.#engine = engine
+  }
+
+  make<T extends Elements>(type: ElementType<T>, length = 0): WasmArray<T> {
+    const array = new WasmArray(this.#engine, type, length)
+    this.#arrays.push(array)
+    return array
+  }
+
+  free(): void {
+    // A stopped engine takes no calls, and its memory goes with it.
+    if (!this.#engine.isLive) return
+    for (const array of this.#arrays) array.free()
+  }
+}

@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test'
-import { Graph, unpackRows, type BeginOptions, type View } from '../src/index.js'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { Engine } from '../src/engine.js'
+import { EngineError, Graph, unpackRows, type BeginOptions, type View, type ViewOptions } from '../src/index.js'
 import { Random, makeHistory } from './history.js'
 import { bytesOf, errorOf, wasm } from './support.js'
 
@@ -147,3 +148,130 @@ test('every call after free throws EngineFailed', () => {
   ]
   for (const call of calls) expect(errorOf(call)).toMatchObject({ code: 'EngineFailed' })
 }, LIMIT_MS)
+
+/** Counts the bytes that the engine holds, and notes what each allocation would take that number to. */
+function trackMemory() {
+  const { alloc, free } = Engine.prototype
+  const memory = { used: 0, peak: 0, asked: [] as number[], failAt: 0, stop: () => {} }
+  const allocs = spyOn(Engine.prototype, 'alloc').mockImplementation(function (this: Engine, bytes: number) {
+    memory.asked.push(memory.used + bytes)
+    if (memory.asked.length === memory.failAt) throw new EngineError('TooLarge', 'No room.')
+    const ptr = alloc.call(this, bytes)
+    memory.used += bytes
+    memory.peak = Math.max(memory.peak, memory.used)
+    return ptr
+  })
+  const frees = spyOn(Engine.prototype, 'free').mockImplementation(function (this: Engine, ptr: number, bytes: number) {
+    free.call(this, ptr, bytes)
+    memory.used -= bytes
+  })
+  memory.stop = () => {
+    allocs.mockRestore()
+    frees.mockRestore()
+  }
+  return memory
+}
+
+test('a view that runs out of memory gives back what it took, and the graph and an older view still work', () => {
+  const { log, refs, hashes } = makeHistory(7, 300)
+  const options: ViewOptions = {
+    heads: hashes.map((_, commit) => commit).filter((commit) => commit % 10 === 0),
+    matching: bytesOf(hashes.filter((_, commit) => commit % 3 > 0).join('\n')),
+    firstParent: true,
+  }
+  const memory = trackMemory()
+  const prepare = (maxBytes: number) => {
+    Object.assign(memory, { used: 0, peak: 0, failAt: 0 })
+    const graph = load(log, refs, { maxBytes })
+    const older = graph.view()
+    older.rows(0, older.rowCount)
+    memory.asked = []
+    return { graph, older, held: memory.used }
+  }
+
+  try {
+    const whole = prepare(2 ** 30)
+    const peakBefore = memory.peak
+    const rows = rowsOf(whole.older)
+    expect(whole.graph.view(options).rowCount).toBeGreaterThan(0)
+    const asked = memory.asked
+    // A budget can only stop an allocation that takes the total higher than all before it.
+    const peaks = asked.flatMap((total, i) => (total > Math.max(0, ...asked.slice(0, i)) ? [{ call: i + 1, total }] : []))
+    expect(peaks[0]!.total).toBeGreaterThan(peakBefore)
+    // The last allocation is the 16 bytes of the view, made after the scratch arrays are gone.
+    expect(peaks.map(({ call }) => call)).toEqual(asked.slice(1).map((_, i) => i + 1))
+
+    const failures = [
+      ...peaks.map(({ call, total }) => ({ call, maxBytes: total - 1, failAt: 0 })),
+      { call: asked.length, maxBytes: 2 ** 30, failAt: asked.length },
+    ]
+    for (const { call, maxBytes, failAt } of failures) {
+      const { graph, older, held } = prepare(maxBytes)
+      memory.failAt = failAt
+      expect(errorOf(() => graph.view(options))).toMatchObject({ code: 'TooLarge' })
+      expect(memory.asked.length).toBe(call)
+      expect(memory.used).toBe(held)
+      memory.failAt = 0
+      expect(rowsOf(older)).toEqual(rows)
+      expect(graph.indexOf(hashes[5]!)).toBe(5)
+      graph.view().free()
+    }
+  } finally {
+    memory.stop()
+  }
+}, LIMIT_MS)
+
+describe('a view takes less than 8 times as long for 4 times as many', () => {
+  const hashOf = (commit: number) => commit.toString(16).padStart(40, '0')
+
+  /** The log of a graph, and the commits to match so that a hidden commit sits on each line. */
+  interface Shape {
+    log: string
+    matching: Uint8Array
+  }
+
+  function shapeOf(parents: readonly number[][], isMatched: (commit: number) => boolean): Shape {
+    const log = parents.map((own, commit) => `${[hashOf(commit), 1, ...own.map(hashOf)].join(' ')}\n`)
+    const matching = parents.flatMap((_, commit) => (isMatched(commit) ? [hashOf(commit)] : []))
+    return { log: log.join(''), matching: bytesOf(matching.join('\n')) }
+  }
+
+  const merge = (size: number): Shape => {
+    const middle = Array.from({ length: size }, (_, i) => 1 + i)
+    const parents = [middle, ...middle.map((commit) => [commit + size]), ...middle.map(() => [])]
+    return shapeOf(parents, (commit) => commit === 0 || commit > size)
+  }
+
+  const fan = (size: number): Shape => {
+    const children = Array.from({ length: size }, (_, i) => i)
+    const parents = [...children.map((commit) => [commit + size]), ...children.map(() => [2 * size]), []]
+    return shapeOf(parents, (commit) => commit < size || commit === 2 * size)
+  }
+
+  function timeOf(graph: Graph, options: ViewOptions): number {
+    const from = performance.now()
+    const view = graph.view(options)
+    const time = performance.now() - from
+    view.free()
+    return time
+  }
+
+  for (const [name, shapeFor] of [['parents of a merge', merge], ['children of a commit', fan]] as const) {
+    test(name, () => {
+      const sides = [20_000, 80_000].map((size) => {
+        const { log, matching } = shapeFor(size)
+        return { graph: load(log), matching }
+      })
+      const filters = [() => ({ firstParent: true }), (matching: Uint8Array) => ({ matching })]
+      for (const filter of filters) {
+        const quickest = [Infinity, Infinity]
+        for (let run = 0; run < 7; run++) {
+          for (const [i, { graph, matching }] of sides.entries()) {
+            quickest[i] = Math.min(quickest[i]!, timeOf(graph, filter(matching)))
+          }
+        }
+        expect(quickest[1]! / quickest[0]!).toBeLessThan(8)
+      }
+    }, LIMIT_MS)
+  }
+})

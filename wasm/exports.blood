@@ -2,7 +2,7 @@ namespace wasm
 
 @export("bg_abi")
 pub fn bg_abi() -> u32 {
-    3
+    4
 }
 
 @export("bg_fill")
@@ -240,4 +240,174 @@ pub fn bg_sample_widths(
         mut scratch,
         mut need
     )
+}
+
+@export("bg_first_parents")
+pub fn bg_first_parents(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    mut first_parent: [i32]
+) -> i64 {
+    core.first_parents(n, edge_start, edge_node, edge_kind, mut first_parent)
+}
+
+@export("bg_mark_reachable")
+pub fn bg_mark_reachable(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    heads: [u32],
+    mut marks: [u8]
+) -> i64 {
+    core.mark_reachable(n, edge_start, edge_node, edge_kind, first_parent, heads, mut marks)
+}
+
+@export("bg_mark_matching")
+pub fn bg_mark_matching(
+    hashes: [u8],
+    mut st: [u64],
+    keys: [u8],
+    seed: u64,
+    table: [u32],
+    node_of_hash: [i32],
+    mut marks: [u8]
+) -> i64 {
+    core.mark_matching(hashes, mut st, keys, seed, table, node_of_hash, mut marks)
+}
+
+@export("bg_number_rows")
+pub fn bg_number_rows(marks: [u8], mask: u8, mut row_of_node: [i32]) -> i64 {
+    core.number_rows(marks, mask, mut row_of_node)
+}
+
+@export("bg_fill_rows")
+pub fn bg_fill_rows(
+    row_of_node: [i32],
+    layout_index: [u32],
+    mut node_of_row: [u32],
+    mut layout_of_row: [u32]
+) -> i64 {
+    core.fill_rows(row_of_node, layout_index, mut node_of_row, mut layout_of_row)
+}
+
+@export("bg_link_hidden")
+pub fn bg_link_hidden(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    mut numbers: [i32],
+    mut link_up: [i32],
+    mut link_down: [i32]
+) -> i64 {
+    core.link_hidden(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        first_parent,
+        row_of_node,
+        mut numbers,
+        mut link_up,
+        mut link_down
+    )
+}
+
+@export("bg_count_view_edges")
+pub fn bg_count_view_edges(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    node_of_row: [u32],
+    link_up: [i32],
+    link_down: [i32]
+) -> i64 {
+    core.count_view_edges(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        first_parent,
+        row_of_node,
+        node_of_row,
+        link_up,
+        link_down
+    )
+}
+
+@export("bg_build_view")
+pub fn bg_build_view(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    node_of_row: [u32],
+    link_up: [i32],
+    link_down: [i32],
+    mut start: [u32],
+    mut node: [i32],
+    mut kind: [u8]
+) -> i64 {
+    core.build_view(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        first_parent,
+        row_of_node,
+        node_of_row,
+        link_up,
+        link_down,
+        mut start,
+        mut node,
+        mut kind
+    )
+}
+
+@export("bg_name_rows")
+pub fn bg_name_rows(mut packed: [i32], words: u64, node_of_row: [u32]) -> i64 {
+    core.name_rows(mut packed, words, node_of_row)
+}
+
+@export("bg_list_branches")
+pub fn bg_list_branches(ref_entries: [u32], ref_count: u64, mut branch_rows: [u32]) -> i64 {
+    core.list_branches(ref_entries, ref_count, mut branch_rows)
+}
+
+@export("bg_containing_heads")
+pub fn bg_containing_heads(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    branch_rows: [u32],
+    commit: u64,
+    mut seen: [u8],
+    mut out: [u32]
+) -> i64 {
+    core.containing_heads(n, edge_start, edge_node, edge_kind, branch_rows, commit, mut seen, mut out)
+}
+
+@export("bg_children")
+pub fn bg_children(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    commit: u64,
+    mut out: [u32],
+    mut need: [u64]
+) -> i64 {
+    core.children(n, edge_start, edge_node, edge_kind, commit, mut out, mut need)
 }
