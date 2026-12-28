@@ -32,6 +32,10 @@ export const PORTED_FILES: Record<string, PortedFile> = {
     notices: [full(2023), full(2024)],
     sources: `platform/vcs-log/impl/src/com/intellij/vcs/log/graph/GraphColorManagerImpl.kt and ${GRAPH}/impl/{print/GraphColorGetterByHead.kt,facade/PrintElementPresentationManagerImpl.kt}`,
   },
+  'core/filter.blood': {
+    notices: [full(2024), full(2023)],
+    sources: `${GRAPH}/impl/facade/{FirstParentController,ReachableNodes}.kt`,
+  },
   'core/layout.blood': {
     notices: [full(2024)],
     sources: `${GRAPH}/{impl/permanent/{GraphLayoutBuilder,GraphLayoutImpl}.kt,utils/{DfsUtil.kt,LinearGraphUtils.java}}`,
@@ -52,6 +56,10 @@ export const PORTED_FILES: Record<string, PortedFile> = {
   'fixtures/element_tests.blood': {
     notices: [full(2024)],
     sources: `${GRAPH_TESTS}/impl/print/PrintElementGeneratorTest.kt`,
+  },
+  'fixtures/filter_tests.blood': {
+    notices: [full(2024)],
+    sources: `${GRAPH_TESTS}/impl/facade/FirstParentTest.kt`,
   },
   'fixtures/graph_builder_tests.blood': {
     notices: [short(2016)],

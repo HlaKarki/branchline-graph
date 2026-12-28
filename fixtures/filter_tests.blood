@@ -1,0 +1,103 @@
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/facade/FirstParentTest.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
+namespace fixtures
+
+priv fn shown_text(text: str) -> str fails { BadLine } {
+    let fixture = parse_filter(text)?
+    let commits = fixture.commits
+    let graph = build_commits(commits)
+    let n = commits.ids.len()
+
+    let first_parent: Vec<i32> = []
+    if fixture.first_parent {
+        first_parent = Vec.filled(n, 99)
+        assert core.first_parents(n, graph.edge_start, graph.edge_node, graph.edge_kind, mut first_parent) == 0
+    }
+
+    let marks: Vec<u8> = Vec.filled(n, 0)
+    let mask: u8 = 0
+    if fixture.heads.is_some() || fixture.first_parent {
+        let heads: Vec<u32> = if fixture.heads is .Some(given) { given.clone() } else { graph_heads(graph) }
+        assert core.mark_reachable(
+            n,
+            graph.edge_start,
+            graph.edge_node,
+            graph.edge_kind,
+            first_parent,
+            heads,
+            mut marks
+        ) >= 0
+        mask |= core.MARK_REACHED
+    }
+    if fixture.matched is .Some(matched) {
+        for node in matched {
+            marks[node.to_u64()] |= core.MARK_MATCHED
+        }
+        mask |= core.MARK_MATCHED
+    }
+
+    let row_of_node: Vec<i32> = Vec.filled(n, 99)
+    let rows = core.number_rows(marks, mask, mut row_of_node)
+    assert rows >= 0
+    let node_of_row: Vec<u32> = Vec.filled(rows.to_u64(), 99)
+    let layout: Vec<u32> = Vec.filled(n, 0)
+    let layout_of_row: Vec<u32> = Vec.filled(rows.to_u64(), 99)
+    assert core.fill_rows(row_of_node, layout, mut node_of_row, mut layout_of_row) == rows
+
+    let link_up: Vec<i32> = []
+    let link_down: Vec<i32> = []
+    let entries = core.count_view_edges(
+        n,
+        graph.edge_start,
+        graph.edge_node,
+        graph.edge_kind,
+        first_parent,
+        row_of_node,
+        node_of_row,
+        link_up,
+        link_down
+    )
+    assert entries >= 0
+    let start: Vec<u32> = Vec.filled(rows.to_u64() + 1, 99)
+    let node: Vec<i32> = Vec.filled(entries.to_u64(), 99)
+    let kind: Vec<u8> = Vec.filled(entries.to_u64(), 99)
+    assert core.build_view(
+        n,
+        graph.edge_start,
+        graph.edge_node,
+        graph.edge_kind,
+        first_parent,
+        row_of_node,
+        node_of_row,
+        link_up,
+        link_down,
+        mut start,
+        mut node,
+        mut kind
+    ) == entries
+    view_to_text(commits, node_of_row, start, node, kind)
+}
+
+test "firstParent simpleMerge" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("firstParent", "simpleMerge")?)? == read_out("firstParent", "simpleMerge")?
+    }
+}
+
+test "firstParent twoBranches" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("firstParent", "twoBranches")?)? == read_out("firstParent", "twoBranches")?
+    }
+}
+
+test "firstParent startNotAtHead" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("firstParent", "startNotAtHead")?)? == read_out("firstParent", "startNotAtHead")?
+    }
+}
+
+test "firstParent featureBranchMerges" {
+    provide { std.sys.Host } {
+        assert shown_text(read_in("firstParent", "featureBranchMerges")?)? == read_out("firstParent", "featureBranchMerges")?
+    }
+}

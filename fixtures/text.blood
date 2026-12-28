@@ -23,6 +23,14 @@ pub struct GraphFixture {
     pub edge_kind: Vec<u8>
 }
 
+/// `heads` and `matched` hold row numbers, and each is `.None` when the file has no line for it.
+pub struct FilterFixture {
+    pub commits: CommitFixture
+    pub heads: Option<Vec<u32>>
+    pub matched: Option<Vec<u32>>
+    pub first_parent: bool
+}
+
 priv struct Record {
     line: str
     name: str
@@ -69,6 +77,80 @@ pub fn parse_commits(text: str) -> CommitFixture fails { BadLine } {
         parent_start.push(parents.len().to_u32())
     }
     CommitFixture { ids, parent_start, parents, not_loaded }
+}
+
+/// Commit lines, then optional lines `HEADS: a b`, `MATCHED: a b` and `FIRST PARENT`.
+pub fn parse_filter(text: str) -> FilterFixture fails { BadLine } {
+    let commit_lines: Vec<str> = []
+    let head_line: Option<str> = .None
+    let matched_line: Option<str> = .None
+    let first_parent = false
+    for line in text.lines() {
+        if line.starts_with("HEADS:") {
+            head_line = .Some(line.clone())
+        } else if line.starts_with("MATCHED:") {
+            matched_line = .Some(line.clone())
+        } else if line == "FIRST PARENT" {
+            first_parent = true
+        } else {
+            commit_lines.push(line.clone())
+        }
+    }
+    let commits = parse_commits(std.text.join(commit_lines, "\n"))?
+    let heads: Option<Vec<u32>> = .None
+    if head_line is .Some(line) {
+        heads = .Some(named_rows(line, "HEADS:", commits.ids)?)
+    }
+    let matched: Option<Vec<u32>> = .None
+    if matched_line is .Some(line) {
+        matched = .Some(named_rows(line, "MATCHED:", commits.ids)?)
+    }
+    FilterFixture { commits, heads, matched, first_parent }
+}
+
+/// One line per view row, as `4(5,6.dot)`: the commit's name, then its parents, with `.dot` for a dashed line.
+pub fn view_to_text(
+    commits: CommitFixture,
+    node_of_row: [u32],
+    start: [u32],
+    node: [i32],
+    kind: [u8]
+) -> str {
+    let lines: Vec<str> = []
+    for row in 0..node_of_row.len() {
+        let parents: Vec<str> = []
+        for i in start[row].to_u64()..start[row + 1].to_u64() {
+            if kind[i] == 2 {
+                parents.push(commits.not_loaded[(-2 - node[i]).to_u64()].clone())
+            } else if node[i].to_u64() > row {
+                let name = commits.ids[node_of_row[node[i].to_u64()].to_u64()].clone()
+                parents.push(if kind[i] == 1 { "$name.dot" } else { name })
+            }
+        }
+        let name = commits.ids[node_of_row[row].to_u64()].clone()
+        lines.push("$name(${std.text.join(parents, ",")})")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn named_rows(line: str, label: str, ids: Vec<str>) -> Vec<u32> fails { BadLine } {
+    let rows: Vec<u32> = []
+    for name in line[label.len()..].clone().split(" ") {
+        if name.is_empty() {
+            continue
+        }
+        let found: Option<u32> = .None
+        for row in 0..ids.len() {
+            if ids[row] == name {
+                found = .Some(row.to_u32())
+            }
+        }
+        let .Some(row) = found else {
+            fail BadLine { line: line.clone() }
+        }
+        rows.push(row)
+    }
+    rows
 }
 
 pub fn parse_graph(text: str) -> GraphFixture fails { BadLine } {

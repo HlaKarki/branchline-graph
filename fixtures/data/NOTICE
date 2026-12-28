@@ -1,9 +1,12 @@
 The .txt files in these folders are copied unmodified from JetBrains
-intellij-community.
+intellij-community, except for those in firstParent and dottedFilter.
 
 Repository: https://github.com/JetBrains/intellij-community
 Commit: e1b5653ac017b94f518479abd5c943349709fc6b
 Path: platform/vcs-log/graph/testData
+
+The files in firstParent and dottedFilter are not copies. They are cases
+translated from the Kotlin tests in platform/vcs-log/graph/test.
 
 Copyright 2000-2026 JetBrains s.r.o. and contributors
 Licensed under the Apache License, Version 2.0

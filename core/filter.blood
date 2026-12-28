@@ -1,0 +1,377 @@
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/facade/{FirstParentController,ReachableNodes}.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
+namespace core
+
+pub const MARK_REACHED: u8 = 1
+pub const MARK_MATCHED: u8 = 2
+
+priv const NO_PARENT: i32 = -1
+
+/// A parent that is not loaded is passed over, so a commit gets -1 only when none of its parents is loaded.
+pub fn first_parents(n: u64, edge_start: [u32], edge_node: [i32], edge_kind: [u8], mut first_parent: [i32]) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    if first_parent.len() < n {
+        return TOO_SMALL
+    }
+    for commit in 0..n {
+        first_parent[commit] = NO_PARENT
+        for i in edge_start[commit].to_u64()..edge_start[commit + 1].to_u64() {
+            if joins_rows(edge_kind[i]) && edge_node[i].to_u64() > commit {
+                first_parent[commit] = edge_node[i]
+                break
+            }
+        }
+    }
+    0
+}
+
+/// Pass `marks` without `MARK_REACHED`. An empty `first_parent` means that every parent counts.
+pub fn mark_reachable(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    heads: [u32],
+    mut marks: [u8]
+) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    let checked = check_first_parent(n, first_parent)
+    if checked < 0 {
+        return checked
+    }
+    if marks.len() < n {
+        return TOO_SMALL
+    }
+    for i in 0..heads.len() {
+        if heads[i].to_u64() >= n {
+            return OUT_OF_RANGE
+        }
+    }
+    for i in 0..heads.len() {
+        marks[heads[i].to_u64()] |= MARK_REACHED
+    }
+    let reached: i64 = 0
+    // A parent is always below its child, so one pass from the top carries every mark to the bottom.
+    for commit in 0..n {
+        if marks[commit] & MARK_REACHED == 0 {
+            continue
+        }
+        reached += 1
+        for i in edge_start[commit].to_u64()..edge_start[commit + 1].to_u64() {
+            if !joins_rows(edge_kind[i]) {
+                continue
+            }
+            let parent = edge_node[i].to_u64()
+            if parent > commit && counts(first_parent, commit, parent) {
+                marks[parent] |= MARK_REACHED
+            }
+        }
+    }
+    reached
+}
+
+pub fn number_rows(marks: [u8], mask: u8, mut row_of_node: [i32]) -> i64 {
+    if row_of_node.len() < marks.len() {
+        return TOO_SMALL
+    }
+    let rows: i32 = 0
+    for commit in 0..marks.len() {
+        if marks[commit] & mask == mask {
+            row_of_node[commit] = rows
+            rows += 1
+        } else {
+            row_of_node[commit] = -1
+        }
+    }
+    rows.to_i64()
+}
+
+pub fn fill_rows(row_of_node: [i32], layout_index: [u32], mut node_of_row: [u32], mut layout_of_row: [u32]) -> i64 {
+    if layout_index.len() < row_of_node.len() {
+        return TOO_SMALL
+    }
+    let rows = count_rows(row_of_node)
+    if rows < 0 {
+        return rows
+    }
+    if node_of_row.len() < rows.to_u64() || layout_of_row.len() < rows.to_u64() {
+        return TOO_SMALL
+    }
+    for commit in 0..row_of_node.len() {
+        let row = row_of_node[commit]
+        if row >= 0 {
+            node_of_row[row.to_u64()] = commit.to_u32()
+            layout_of_row[row.to_u64()] = layout_index[commit]
+        }
+    }
+    rows
+}
+
+/// Both link arrays empty means no dashed lines.
+pub fn count_view_edges(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    node_of_row: [u32],
+    link_up: [i32],
+    link_down: [i32]
+) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    let checked = check_first_parent(n, first_parent)
+    if checked < 0 {
+        return checked
+    }
+    let rows = check_view_rows(n, row_of_node, node_of_row)
+    if rows < 0 {
+        return rows
+    }
+    let linked = check_links(rows.to_u64(), link_up, link_down)
+    if linked < 0 {
+        return linked
+    }
+    let entries: u64 = 0
+    for row in 0..rows.to_u64() {
+        let commit = node_of_row[row].to_u64()
+        entries += kept_entries(commit, edge_start, edge_node, edge_kind, first_parent, row_of_node)
+    }
+    if linked > 0 {
+        for row in 0..rows.to_u64() {
+            if link_up[row] >= 0 {
+                entries += 2
+            }
+            if own_down_line(link_up, link_down, row) >= 0 {
+                entries += 2
+            }
+        }
+    }
+    entries.to_i64()
+}
+
+/// Writes the edge list of the view, in view rows and in the form of the graph's edge list.
+pub fn build_view(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32],
+    node_of_row: [u32],
+    link_up: [i32],
+    link_down: [i32],
+    mut start: [u32],
+    mut node: [i32],
+    mut kind: [u8]
+) -> i64 {
+    let entries = count_view_edges(
+        n,
+        edge_start,
+        edge_node,
+        edge_kind,
+        first_parent,
+        row_of_node,
+        node_of_row,
+        link_up,
+        link_down
+    )
+    if entries < 0 {
+        return entries
+    }
+    let rows = count_rows(row_of_node[..n]).to_u64()
+    if start.len() <= rows || node.len() < entries.to_u64() || kind.len() < entries.to_u64() {
+        return TOO_SMALL
+    }
+    let linked = link_up.len() > 0
+
+    // Until a row is written, `start[row + 1]` holds how many dashed lines it has.
+    for row in 0..=rows {
+        start[row] = 0
+    }
+    if linked {
+        for row in 0..rows {
+            if link_up[row] >= 0 {
+                start[link_up[row].to_u64() + 1] += 1
+                start[row + 1] += 1
+            }
+            let below = own_down_line(link_up, link_down, row)
+            if below >= 0 {
+                start[row + 1] += 1
+                start[below.to_u64() + 1] += 1
+            }
+        }
+    }
+
+    // After this pass `start[row + 1]` is the first free entry for a dashed line of `row`.
+    let total: u64 = 0
+    for row in 0..rows {
+        let commit = node_of_row[row].to_u64()
+        let dashed = start[row + 1].to_u64()
+        let at = total
+        for i in edge_start[commit].to_u64()..edge_start[commit + 1].to_u64() {
+            if !keeps_entry(commit, edge_node[i], edge_kind[i], first_parent, row_of_node) {
+                continue
+            }
+            node[at] = if joins_rows(edge_kind[i]) { row_of_node[edge_node[i].to_u64()] } else { edge_node[i] }
+            kind[at] = edge_kind[i]
+            at += 1
+        }
+        start[row + 1] = at.to_u32()
+        total = at + dashed
+    }
+
+    if linked {
+        // Each dashed entry moves `start[row + 1]` on, so it ends as the start of the next row.
+        for row in 0..rows {
+            if link_up[row] >= 0 {
+                add_dashed_line(link_up[row].to_u64(), row, mut start, mut node, mut kind)
+            }
+            let below = own_down_line(link_up, link_down, row)
+            if below >= 0 {
+                add_dashed_line(row, below.to_u64(), mut start, mut node, mut kind)
+            }
+        }
+        for row in 0..rows {
+            let commit = node_of_row[row].to_u64()
+            let first = start[row].to_u64() + kept_entries(commit, edge_start, edge_node, edge_kind, first_parent, row_of_node)
+            std.slice.sort_unstable_by(mut node[first..start[row + 1].to_u64()], { a, b => a.cmp(b) })
+        }
+    }
+    entries
+}
+
+priv fn check_first_parent(n: u64, first_parent: [i32]) -> i64 {
+    if first_parent.len() == 0 {
+        return 0
+    }
+    if first_parent.len() < n {
+        return TOO_SMALL
+    }
+    for commit in 0..n {
+        let parent = first_parent[commit]
+        if parent != NO_PARENT && (parent < 0 || parent.to_u64() >= n) {
+            return OUT_OF_RANGE
+        }
+    }
+    0
+}
+
+// The number of rows, when the values other than -1 are 0, 1, 2 and so on.
+priv fn count_rows(row_of_node: [i32]) -> i64 {
+    let rows: i64 = 0
+    for commit in 0..row_of_node.len() {
+        let row = row_of_node[commit]
+        if row.to_i64() == rows {
+            rows += 1
+        } else if row != -1 {
+            return OUT_OF_RANGE
+        }
+    }
+    rows
+}
+
+priv fn check_view_rows(n: u64, row_of_node: [i32], node_of_row: [u32]) -> i64 {
+    if row_of_node.len() < n {
+        return TOO_SMALL
+    }
+    let rows = count_rows(row_of_node[..n])
+    if rows < 0 {
+        return rows
+    }
+    if node_of_row.len() < rows.to_u64() {
+        return TOO_SMALL
+    }
+    for commit in 0..n {
+        let row = row_of_node[commit]
+        if row >= 0 && node_of_row[row.to_u64()].to_u64() != commit {
+            return OUT_OF_RANGE
+        }
+    }
+    rows
+}
+
+// 1 when there are link arrays to read, and 0 when both are empty.
+priv fn check_links(rows: u64, link_up: [i32], link_down: [i32]) -> i64 {
+    if link_up.len() == 0 && link_down.len() == 0 {
+        return 0
+    }
+    if link_up.len() < rows || link_down.len() < rows {
+        return TOO_SMALL
+    }
+    for row in 0..rows {
+        let up = link_up[row]
+        if up != -1 && (up < 0 || up.to_u64() >= row) {
+            return OUT_OF_RANGE
+        }
+        let down = link_down[row]
+        if down != -1 && (down < 0 || down.to_u64() <= row || down.to_u64() >= rows) {
+            return OUT_OF_RANGE
+        }
+    }
+    1
+}
+
+priv fn counts(first_parent: [i32], child: u64, parent: u64) -> bool {
+    first_parent.len() == 0 || first_parent[child].to_i64() == parent.to_i64()
+}
+
+priv fn keeps_entry(commit: u64, node: i32, kind: u8, first_parent: [i32], row_of_node: [i32]) -> bool {
+    if !joins_rows(kind) {
+        return true
+    }
+    let other = node.to_u64()
+    if row_of_node[other] < 0 {
+        return false
+    }
+    if other > commit {
+        counts(first_parent, commit, other)
+    } else {
+        counts(first_parent, other, commit)
+    }
+}
+
+priv fn kept_entries(
+    commit: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    first_parent: [i32],
+    row_of_node: [i32]
+) -> u64 {
+    let shown: u64 = 0
+    for i in edge_start[commit].to_u64()..edge_start[commit + 1].to_u64() {
+        if keeps_entry(commit, edge_node[i], edge_kind[i], first_parent, row_of_node) {
+            shown += 1
+        }
+    }
+    shown
+}
+
+// The row that the walk up joined to `row` from below, unless the walk down made the same line.
+priv fn own_down_line(link_up: [i32], link_down: [i32], row: u64) -> i32 {
+    let below = link_down[row]
+    if below >= 0 && link_up[below.to_u64()].to_i64() == row.to_i64() { -1 } else { below }
+}
+
+priv fn add_dashed_line(upper: u64, lower: u64, mut start: [u32], mut node: [i32], mut kind: [u8]) {
+    let at = start[upper + 1].to_u64()
+    node[at] = lower.to_i32()
+    kind[at] = EDGE_DOTTED
+    start[upper + 1] += 1
+    let back = start[lower + 1].to_u64()
+    node[back] = upper.to_i32()
+    kind[back] = EDGE_DOTTED
+    start[lower + 1] += 1
+}
