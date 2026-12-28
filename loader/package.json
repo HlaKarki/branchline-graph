@@ -6,8 +6,7 @@
   "author": "Hla Htun",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HlaKarki/branchline-graph.git",
-    "directory": "loader"
+    "url": "git+https://github.com/HlaKarki/branchline-graph.git"
   },
   "homepage": "https://github.com/HlaKarki/branchline-graph#readme",
   "bugs": "https://github.com/HlaKarki/branchline-graph/issues",

@@ -23,15 +23,11 @@ Version 0.1.0 loads a history once and draws all of it. It cannot filter commits
 
 ## Install
 
-The package is not on npm, so you build it in a clone of this repository. You need Blood 0.0.24, Clang with a WebAssembly target, `wasm-ld`, Bun and Node. [docs/install.md](docs/install.md) has the versions and the commands that install them.
-
 ```sh
-scripts/build-wasm.sh
-cd loader
-bun install
-npm pack
-npm install --global ./branchline-graph-0.1.0.tgz
+npm install branchline-graph
 ```
+
+Add `--global` to get the `branchline-graph` command. The package has no dependencies and runs on Node `^20.16.0 || >=22.3.0`. To build it from this repository instead, see [docs/install.md](docs/install.md).
 
 ## Print a graph
 

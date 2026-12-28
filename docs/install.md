@@ -1,6 +1,12 @@
 # Install
 
-The package is not on npm, so you build it from this repository.
+The built package is on npm:
+
+```sh
+npm install branchline-graph
+```
+
+Add `--global` to get the `branchline-graph` command. The rest of this page builds the package from this repository instead.
 
 ## Get the tools
 
