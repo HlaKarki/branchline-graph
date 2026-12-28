@@ -21,11 +21,11 @@ Filtered views were compared too, on Git's history with its refs and on 20 gener
 | Filter | Rows | Rows with other columns |
 | --- | --- | --- |
 | Heads | 510,260 | 0 |
-| Matching | 101,719 | 249 |
+| Matching | 101,719 | 269 |
 | First parent | 71,606 | 0 |
 | All three | 45,856 | 0 |
 
-In every view, the number of rows, the width and the commit and head of each row were identical. So were the lines and dots, apart from the columns of the 249 rows. In 94 of those rows, a solid and a dashed line between the same 2 rows swap columns. In the other 155, parts move in other ways, and in 41 of them the dot moves too. All of this comes from ties in the JetBrains order, described below: where the 2 programs order 2 parts differently, WebStorm's own comparison has no order for them. These counts are from one run. WebStorm's code can place such parts differently in the next run, so the counts change.
+In every view, the number of rows, the width and the commit and head of each row were identical. So were the lines and dots, apart from the columns of the 269 rows. In 114 of those rows, a solid and a dashed line between the same 2 rows swap columns. In the other 155, parts move in other ways, and in 41 of them the dot moves too. All of this comes from ties in the JetBrains order, described below: where the 2 programs order 2 parts differently, WebStorm's own comparison has no order for them. These counts are from one run. WebStorm's code can place such parts differently in the next run, so the counts change.
 
 The 2 limits above hold for filtered views as well. Both sides got the same heads and matching commits, so how the IDE finds those commits was not compared. Filtered views of the Linux kernel were not compared either.
 
@@ -35,4 +35,4 @@ These are the known differences:
 
 **Two parents that are both outside the input.** JetBrains can keep the 2 lines to them in another order. The lines look the same, so you see no difference.
 
-**Ties in the JetBrains order.** JetBrains sorts the parts of a row with a comparison that sometimes has no defined order: 2 parts tie, or several form a cycle. This engine then uses one fixed order, so the columns of that row can differ from the IDE. For a solid and a dashed line between the same 2 rows, its comparison puts the solid one on the left. With long lines cut and no filter, it happened in 3 of 10,000 rows (0.03%) of generated histories with many branches, in none of the 83,404 rows of Git's own history, and in none of the 1,531,081 rows of the Linux kernel. It happens more often under a matching filter: in 157 of the 41,737 rows (0.4%) of Git's history with 1 in 2 commits kept.
+**Ties in the JetBrains order.** JetBrains sorts the parts of a row with a comparison that sometimes has no defined order: 2 parts tie, or several form a cycle. This engine then uses one fixed order, so columns in that row, and in the rows next to it, can differ from the IDE. For a solid and a dashed line between the same 2 rows, its comparison puts the solid one on the left. With long lines cut and no filter, the share of rows where the comparison has no defined order is 3 of 10,000 (0.03%) in generated histories with many branches, none of 83,404 in Git's own history and none of 1,531,081 in the Linux kernel. When a matching filter keeps 1 in 2 commits of Git's history, it is 129 of 41,737 (0.3%).
