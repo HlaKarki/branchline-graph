@@ -2,7 +2,7 @@
 
 The match needs the refs. A branch tip is a commit with a branch, or one with no child in the input. The names of its branches and tags decide which tip gets the first lane, and what colour that lane has. Without refs you still get a graph, but its lanes can be in another order and in other colours: in one small test history, a commit moves from column 0 to column 1.
 
-The rows were compared with those of the compiled graph code in WebStorm 2026.3.0.1: the columns, the lines, the arrows and the colour numbers. All of these were identical:
+The rows were compared with those of the compiled graph code in WebStorm 2026.3.0.1: the columns, the lines, the arrows and the colour numbers. With no filter, all of these were identical:
 
 | History | Rows | Branch tips | Refs |
 | --- | --- | --- | --- |
@@ -16,10 +16,23 @@ Git and the Linux kernel show that the rows of a long real history match. With 1
 
 The check has 2 more limits. It ran with long lines cut, as a new view has them. And the order of the refs did not come from compiled code: a few lines written for the check, after the JetBrains source, sorted the names and turned them into colour numbers.
 
+Filtered views were compared too, on Git's history with its refs and on 20 generated histories of 5,000 commits. The filters were 4 sets of heads, matching that keeps 1 in 2, 1 in 20 or 1 in 200 commits, first parent, and all three together. `children` and `containingHeads` gave the same answers for 1,000 commits of each history. The views had these rows:
+
+| Filter | Rows | Rows with other columns |
+| --- | --- | --- |
+| Heads | 510,260 | 0 |
+| Matching | 101,719 | 249 |
+| First parent | 71,606 | 0 |
+| All three | 45,856 | 0 |
+
+In every view, the number of rows, the width and the commit and head of each row were identical. So were the lines and dots, apart from the columns of the 249 rows. In 94 of those rows, a solid and a dashed line between the same 2 rows swap columns. In the other 155, parts move in other ways, and in 41 of them the dot moves too. All of this comes from ties in the JetBrains order, described below: where the 2 programs order 2 parts differently, WebStorm's own comparison has no order for them. These counts are from one run. WebStorm's code can place such parts differently in the next run, so the counts change.
+
+The 2 limits above hold for filtered views as well. Both sides got the same heads and matching commits, so how the IDE finds those commits was not compared. Filtered views of the Linux kernel were not compared either.
+
 These are the known differences:
 
 **Branch tips with no ref.** JetBrains orders them by an internal number that is not in the input, and this engine orders them by row. If you pass no refs, or a commit with no child has no branch or tag, the lanes can be in another order than in the IDE, and in other colours, because a side lane gets its colour from its place in that order.
 
 **Two parents that are both outside the input.** JetBrains can keep the 2 lines to them in another order. The lines look the same, so you see no difference.
 
-**Ties in the JetBrains order.** JetBrains sorts the parts of a row with a comparison that sometimes has no defined order: two parts tie, or three parts form a cycle. This engine then uses one fixed order, so the columns of that row can differ from the IDE. With long lines cut, it happened in 3 of 10,000 rows (0.03%) of generated histories with many branches, in none of the 83,404 rows of Git's own history, and in none of the 1,531,081 rows of the Linux kernel.
+**Ties in the JetBrains order.** JetBrains sorts the parts of a row with a comparison that sometimes has no defined order: 2 parts tie, or several form a cycle. This engine then uses one fixed order, so the columns of that row can differ from the IDE. For a solid and a dashed line between the same 2 rows, its comparison puts the solid one on the left. With long lines cut and no filter, it happened in 3 of 10,000 rows (0.03%) of generated histories with many branches, in none of the 83,404 rows of Git's own history, and in none of the 1,531,081 rows of the Linux kernel. It happens more often under a matching filter: in 157 of the 41,737 rows (0.4%) of Git's history with 1 in 2 commits kept.
