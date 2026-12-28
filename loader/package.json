@@ -1,9 +1,16 @@
 {
   "name": "branchline-graph",
   "version": "0.1.0",
-  "description": "Turns git log records into commit graph rows you can draw",
+  "description": "Draws the commit graph of a Git repository, like the Git log in JetBrains IDEs",
   "license": "Apache-2.0",
   "author": "Hla Htun",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HlaKarki/branchline-graph.git",
+    "directory": "loader"
+  },
+  "homepage": "https://github.com/HlaKarki/branchline-graph#readme",
+  "bugs": "https://github.com/HlaKarki/branchline-graph/issues",
   "type": "module",
   "engines": {
     "node": "^20.16.0 || >=22.3.0"

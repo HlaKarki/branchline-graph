@@ -55,7 +55,7 @@ If Blood does not find your Clang or your `wasm-ld`, set `BLOOD_CC` and `BLOOD_W
 1. Clone this repository and go to its folder:
 
    ```sh
-   git clone <address of this repository> branchline-graph
+   git clone https://github.com/HlaKarki/branchline-graph.git
    cd branchline-graph
    ```
 
