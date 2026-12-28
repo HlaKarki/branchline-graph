@@ -160,3 +160,8 @@ export class Engine {
     }
   }
 }
+
+/** TypeScript refuses `new` on the classes here, and JavaScript gets this message. */
+export function assertMade(engine: Engine, advice: string): void {
+  if (!(engine instanceof Engine)) throw new EngineError('OutOfRange', advice)
+}

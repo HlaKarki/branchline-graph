@@ -21,6 +21,14 @@ export function isWasmSource(value: unknown): boolean {
   return ArrayBuffer.isView(value) || ['ArrayBuffer', 'WebAssembly.Module'].includes(typeName(value))
 }
 
+export function isCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
+export function assertNumber(value: number, name: string): void {
+  if (typeof value !== 'number') throw outOfRange(`${name} must be a number`, value)
+}
+
 /** `rule` is the start of the message, and says what the call takes. */
 export function outOfRange(rule: string, value: unknown): EngineError {
   return new EngineError('OutOfRange', `${rule}, not ${textOf(value)}.`)
