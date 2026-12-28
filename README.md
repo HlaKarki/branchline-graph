@@ -19,7 +19,7 @@ You give it the output of `git log`. It tells you where each dot and each line o
 
 It is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. It loads the 1,531,081 commits of the Linux kernel in about half a second.
 
-Version 0.1.0 loads a history once and draws all of it. It cannot filter commits, collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
+Version 0.1.1 loads a history once and draws all of it. It cannot filter commits, collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
 
 ## Install
 

@@ -1,6 +1,6 @@
 {
   "name": "branchline-graph",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Draws the commit graph of a Git repository, like the Git log in JetBrains IDEs",
   "license": "Apache-2.0",
   "author": "Hla Htun",
@@ -32,7 +32,7 @@
   "scripts": {
     "build": "rm -rf dist && tsc --rootDir src --outDir dist --declaration --stripInternal",
     "prepack": "bun run build && node -e \"import('./dist/index.js').then(({ Graph }) => Graph.begin()).catch(({ message, cause }) => { console.error('graph.wasm cannot be packed. Run scripts/build-wasm.sh first. ' + (cause?.message ?? message)); process.exit(1) })\" && cp ../LICENSE ../NOTICE ../README.md .",
-    "postpack": "rm LICENSE NOTICE README.md",
+    "postpublish": "rm LICENSE NOTICE README.md",
     "typecheck": "tsc --noEmit && tsc --noEmit -p test"
   },
   "devDependencies": {

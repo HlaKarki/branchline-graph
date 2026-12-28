@@ -96,6 +96,34 @@ describe('npm pack', () => {
     for (const path of [types, entry, manifest.exports['./graph.wasm'], manifest.bin['branchline-graph']]) {
       expect(files).toContain(path.replace(/^\.\//, ''))
     }
+  }, 2 * TIME_LIMIT)
+
+  test('is published with the README of the repository, and leaves no copies of the texts', async () => {
+    let published: { versions: Record<string, { readme?: string }> } | undefined
+    const registry = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        if (request.method !== 'PUT') return Response.json({}, { status: 404 })
+        published = (await request.json()) as typeof published
+        return Response.json({ ok: true })
+      },
+    })
+    try {
+      writeFileSync(join(copy, '.npmrc'), `//127.0.0.1:${registry.port}/:_authToken=none\n`)
+      const address = `http://127.0.0.1:${registry.port}/`
+      const run = Bun.spawn(['npm', 'publish', '--registry', address, '--cache', join(root, 'cache')], {
+        cwd: copy,
+        stdout: 'ignore',
+        stderr: 'pipe',
+        ...LIMIT,
+      })
+      const [code, err] = await Promise.all([run.exited, new Response(run.stderr).text()])
+      expect({ code, err: code === 0 ? '' : err }).toEqual({ code: 0, err: '' })
+    } finally {
+      await registry.stop(true)
+    }
+    expect(published?.versions[manifest.version]?.readme).toBe(readFileSync(join(root, 'README.md'), 'utf8'))
     expect(textsLeft()).toEqual([])
   }, 2 * TIME_LIMIT)
 
