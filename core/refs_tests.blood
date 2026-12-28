@@ -28,6 +28,11 @@ priv fn order_heads_checked(
 }
 
 @budget(max_heap_allocs: 0)
+priv fn list_branches_checked(ref_entries: [u32], ref_count: u64, mut branch_rows: [u32]) -> i64 {
+    list_branches(ref_entries, ref_count, mut branch_rows)
+}
+
+@budget(max_heap_allocs: 0)
 priv fn color_heads_checked(
     refs: [u8],
     ref_entries: [u32],
@@ -552,4 +557,25 @@ test "color_rows colours the rows of a whole array for any lane numbers and head
         let packed = uncolored_rows()
         assert color_rows_checked(mut packed, 57, junk[..3], junk[3..5], junk[5..], [-7, 70]) == 0
     }
+}
+
+test "list_branches gives a commit with 2 branches once and leaves out a commit that has only a tag" {
+    let text = "$A refs/heads/dev\n$A refs/heads/main\n$B refs/tags/v1\n$C refs/tags/v2\n$C HEAD\n$E refs/remotes/origin/x\n"
+    let found = ordered(text, [], [3, 0, 2])
+    let rows: [u32; 6] = [99; 6]
+    assert list_branches_checked(found.entries, found.count, mut rows) == 3
+    assert rows == [0, 2, 3, 99, 99, 99]
+    assert list_branches_checked([], 0, mut rows[..0]) == 0
+}
+
+test "list_branches refuses short arrays and rows that go down" {
+    let entries: [u32; 15] = [1, 3, 0, 0, 1, 2, 3, 0, 0, 1, 1, 4, 0, 0, 0]
+    let rows: [u32; 3] = [99; 3]
+    assert list_branches_checked(entries, 3, mut rows) == OUT_OF_RANGE
+    assert list_branches_checked(entries[..14], 3, mut rows) == TOO_SMALL
+    assert list_branches_checked(entries, std.u64.MAX, mut rows) == TOO_SMALL
+    assert list_branches_checked(entries, 2, mut rows[..1]) == TOO_SMALL
+    assert rows == [99; 3]
+    assert list_branches_checked(entries, 2, mut rows) == 2
+    assert rows == [1, 2, 99]
 }

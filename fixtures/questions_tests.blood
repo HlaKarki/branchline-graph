@@ -1,0 +1,72 @@
+// Copyright 2000-2014 JetBrains s.r.o.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/test/com/intellij/vcs/log/graph/impl/permanent/ContainingBranchesTest.java at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
+namespace fixtures
+
+priv fn containing_text(text: str) -> str fails { BadLine, std.Malformed, std.Overflow } {
+    let commit_lines: Vec<str> = []
+    let branches: Vec<u32> = []
+    let after_commits = false
+    for line in text.lines() {
+        if line == "BRANCH NODES:" {
+            after_commits = true
+        } else if after_commits {
+            for number in line.split(" ") {
+                branches.push(std.num.parse_u32(number)?)
+            }
+        } else {
+            commit_lines.push(line.clone())
+        }
+    }
+    let commits = parse_commits(std.text.join(commit_lines, "\n"))?
+    let graph = build_commits(commits)
+    let n = commits.ids.len()
+
+    let lines: Vec<str> = []
+    for commit in 0..n {
+        let seen: Vec<u8> = Vec.filled(n, 255)
+        let heads: Vec<u32> = Vec.filled(branches.len(), 99)
+        let count = core.containing_heads(
+            n,
+            graph.edge_start,
+            graph.edge_node,
+            graph.edge_kind,
+            branches,
+            commit,
+            mut seen,
+            mut heads
+        )
+        assert count >= 0
+        lines.push(branches_to_text(heads[..count.to_u64()]))
+    }
+    std.text.join(lines, "\n")
+}
+
+test "containingBranches manyNodes" {
+    provide { std.sys.Host } {
+        assert containing_text(read_in("containingBranches", "manyNodes")?)? == read_out("containingBranches", "manyNodes")?
+    }
+}
+
+test "containingBranches notFullGraph" {
+    provide { std.sys.Host } {
+        assert containing_text(read_in("containingBranches", "notFullGraph")?)? == read_out("containingBranches", "notFullGraph")?
+    }
+}
+
+test "containingBranches oneNode" {
+    provide { std.sys.Host } {
+        assert containing_text(read_in("containingBranches", "oneNode")?)? == read_out("containingBranches", "oneNode")?
+    }
+}
+
+test "containingBranches oneNodeNotFullGraph" {
+    provide { std.sys.Host } {
+        assert containing_text(read_in("containingBranches", "oneNodeNotFullGraph")?)? == read_out("containingBranches", "oneNodeNotFullGraph")?
+    }
+}
+
+test "containingBranches simple" {
+    provide { std.sys.Host } {
+        assert containing_text(read_in("containingBranches", "simple")?)? == read_out("containingBranches", "simple")?
+    }
+}

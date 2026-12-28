@@ -1,0 +1,158 @@
+namespace core
+
+@budget(max_heap_allocs: 0)
+priv fn containing_heads_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    branch_rows: [u32],
+    commit: u64,
+    mut seen: [u8],
+    mut out: [u32]
+) -> i64 {
+    containing_heads(n, edge_start, edge_node, edge_kind, branch_rows, commit, mut seen, mut out)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn children_checked(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    commit: u64,
+    mut out: [u32],
+    mut need: [u64]
+) -> i64 {
+    children(n, edge_start, edge_node, edge_kind, commit, mut out, mut need)
+}
+
+// The parents are 0(1,6,3) 1(6) 2(3) 3() 4(5) 5() 6(7) 7(). Commit 2 is the row above its one parent, so the run of 3 lists it before 0.
+const EIGHT_START: [u32; 9] = [0, 3, 5, 6, 8, 9, 10, 13, 14]
+const EIGHT_NODE: [i32; 14] = [1, 6, 3, 0, 6, 3, 2, 0, 5, 4, 0, 1, 7, 6]
+const EIGHT_KIND: [u8; 14] = [0; 14]
+
+// What `containing_heads` answers for each commit of the eight, with the branches 1, 3, 4 and 7.
+const EIGHT_COUNTS: [i64; 8] = [0, 1, 0, 1, 1, 1, 1, 2]
+const EIGHT_FIRST: [u32; 8] = [99, 1, 99, 3, 4, 4, 1, 1]
+
+priv fn assert_eight(branch_rows: [u32]) {
+    for commit in 0..8u64 {
+        let seen: [u8; 8] = [255; 8]
+        let out: [u32; 5] = [99; 5]
+        let count = containing_heads_checked(
+            8,
+            EIGHT_START,
+            EIGHT_NODE,
+            EIGHT_KIND,
+            branch_rows,
+            commit,
+            mut seen,
+            mut out[..branch_rows.len()]
+        )
+        assert count == EIGHT_COUNTS[commit]
+        assert out[0] == EIGHT_FIRST[commit]
+        assert out[1] == if commit == 7 { 7u32 } else { 99u32 }
+        assert out[2..] == [99, 99, 99]
+    }
+}
+
+test "questions: containing_heads takes branch rows in any order and with repeats" {
+    assert_eight([1, 3, 7, 4])
+    assert_eight([4, 7, 3, 1, 3])
+}
+
+test "questions: containing_heads skips a branch row that is not a commit" {
+    assert_eight([8, 1, 3, 7, 4])
+    assert_eight([1, 3, 7, 4, 4294967295])
+    let seen: [u8; 8] = [255; 8]
+    let out: [u32; 2] = [99; 2]
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, [], 7, mut seen, mut out) == 0
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, [8, 100], 7, mut seen, mut out) == 0
+    assert out == [99, 99]
+}
+
+test "questions: containing_heads follows no line of a parent that is not loaded" {
+    // Commit 1 has one parent that is not loaded, with the target -2.
+    let seen: [u8; 3] = [255; 3]
+    let out: [u32; 3] = [99; 3]
+    assert containing_heads_checked(3, [0, 1, 3, 4], [1, 0, -2, -3], [0, 0, 2, 2], [0, 1, 2], 1, mut seen, mut out) == 2
+    assert out == [0, 1, 99]
+}
+
+test "questions: containing_heads refuses a commit, an edge list and arrays that do not fit" {
+    let seen: [u8; 8] = [255; 8]
+    let out: [u32; 4] = [99; 4]
+    let rows: [u32; 4] = [1, 3, 7, 4]
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, rows, 8, mut seen, mut out) == OUT_OF_RANGE
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, rows, std.u64.MAX, mut seen, mut out) == OUT_OF_RANGE
+    assert containing_heads_checked(0, [0], [], [], [], 0, mut seen, mut out) == OUT_OF_RANGE
+    assert containing_heads_checked(8, EIGHT_START[..8], EIGHT_NODE, EIGHT_KIND, rows, 7, mut seen, mut out) == TOO_SMALL
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE[..13], EIGHT_KIND, rows, 7, mut seen, mut out) == TOO_SMALL
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND[..13], rows, 7, mut seen, mut out) == TOO_SMALL
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, rows, 7, mut seen[..7], mut out) == TOO_SMALL
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, rows, 7, mut seen, mut out[..3]) == TOO_SMALL
+    // The answer for commit 0 is empty, and `out` still takes as many as `branch_rows`.
+    assert containing_heads_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, rows, 0, mut seen, mut out[..3]) == TOO_SMALL
+    assert containing_heads_checked(2, [0, 1, 2], [2, 0], [0, 0], [0], 1, mut seen, mut out) == OUT_OF_RANGE
+    assert seen == [255; 8]
+    assert out == [99; 4]
+}
+
+test "questions: the children of a commit are ascending when the row above comes first in its run" {
+    let out: [u32; 4] = [99; 4]
+    let need: [u64; 1] = [99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 3, mut out, mut need) == 2
+    assert out == [0, 2, 99, 99]
+    assert need == [2]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 6, mut out, mut need) == 2
+    assert out == [0, 1, 99, 99]
+}
+
+test "questions: a commit with no child has 0 children" {
+    let out: [u32; 2] = [99; 2]
+    let need: [u64; 1] = [99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 0, mut out, mut need) == 0
+    assert need == [0]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 0, mut out[..0], mut need) == 0
+    assert out == [99, 99]
+}
+
+test "questions: children returns TOO_SMALL with the size in need" {
+    let out: [u32; 2] = [99; 2]
+    let need: [u64; 1] = [99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 3, mut out[..1], mut need) == TOO_SMALL
+    assert need == [2]
+    assert out == [99, 99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 3, mut out, mut need[..0]) == TOO_SMALL
+    need = [99]
+    assert children_checked(8, EIGHT_START[..8], EIGHT_NODE, EIGHT_KIND, 3, mut out, mut need) == TOO_SMALL
+    assert need == [0]
+    need = [99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE[..13], EIGHT_KIND, 7, mut out, mut need) == TOO_SMALL
+    assert need == [0]
+    need = [99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND[..13], 7, mut out, mut need) == TOO_SMALL
+    assert need == [0]
+    assert out == [99, 99]
+}
+
+test "questions: children refuses a commit and a run that do not fit" {
+    let out: [u32; 2] = [99; 2]
+    let need: [u64; 1] = [99]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, 8, mut out, mut need) == OUT_OF_RANGE
+    assert need == [0]
+    assert children_checked(8, EIGHT_START, EIGHT_NODE, EIGHT_KIND, std.u64.MAX, mut out, mut need) == OUT_OF_RANGE
+    assert children_checked(2, [0, 1, 0], [1, 0], [0, 0], 1, mut out, mut need) == OUT_OF_RANGE
+    assert children_checked(2, [0, 1, 2], [1, 2], [0, 0], 1, mut out, mut need) == OUT_OF_RANGE
+    assert children_checked(2, [0, 1, 2], [1, -1], [0, 0], 1, mut out, mut need) == OUT_OF_RANGE
+    assert out == [99, 99]
+}
+
+test "questions: children reads only the run of its commit" {
+    let out: [u32; 2] = [99; 2]
+    let need: [u64; 1] = [99]
+    // The entries of commits 0 and 2 point at rows that do not exist.
+    assert children_checked(3, [0, 1, 3, 4], [9, 0, -2, 9], [0, 0, 2, 0], 1, mut out, mut need) == 1
+    assert out == [0, 99]
+}

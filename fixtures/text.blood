@@ -237,6 +237,13 @@ pub fn graph_to_text(
     std.text.join(lines, "\n")
 }
 
+pub fn branches_to_text(branches: [u32]) -> str {
+    if branches.len() == 0 {
+        return "none"
+    }
+    std.text.join(["$node" for node in branches], " ")
+}
+
 /// `edges` holds 3 integers per edge: upper row, lower row, and kind 0 or 1.
 pub fn edges_to_text(edges: [i32]) -> str {
     if edges.is_empty() {

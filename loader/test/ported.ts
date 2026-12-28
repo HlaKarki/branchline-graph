@@ -44,6 +44,10 @@ export const PORTED_FILES: Record<string, PortedFile> = {
     notices: [short(2014)],
     sources: `${GRAPH}/collapsing/DottedFilterEdgesGenerator.kt`,
   },
+  'core/questions.blood': {
+    notices: [full(2023), full(2024)],
+    sources: `${GRAPH}/impl/facade/{ReachableNodes,PermanentGraphImpl}.kt`,
+  },
   'core/refs.blood': {
     notices: [full(2023), full(2025), full(2024), full(2022)],
     sources:
@@ -72,6 +76,10 @@ export const PORTED_FILES: Record<string, PortedFile> = {
   'fixtures/layout_tests.blood': {
     notices: [full(2022), short(2014), full(2024)],
     sources: `${GRAPH_TESTS}/{GraphStrUtils.java,impl/permanent/{GraphLayoutBuilderTest.java,GraphLayoutBuilderHeadOrderTest.kt}}`,
+  },
+  'fixtures/questions_tests.blood': {
+    notices: [short(2014)],
+    sources: `${GRAPH_TESTS}/impl/permanent/ContainingBranchesTest.java`,
   },
   'fixtures/text.blood': {
     notices: [full(2024), full(2022)],

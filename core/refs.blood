@@ -180,6 +180,28 @@ pub fn order_heads(
     count.to_i64()
 }
 
+/// Writes each commit with a branch ref once, ascending, and returns how many. `branch_rows` takes `ref_count` elements.
+/// `ref_entries` must be in the order that `order_heads` leaves, by row.
+pub fn list_branches(ref_entries: [u32], ref_count: u64, mut branch_rows: [u32]) -> i64 {
+    if ref_count > ref_entries.len() / REF_INTS || branch_rows.len() < ref_count {
+        return TOO_SMALL
+    }
+    for i in 1..ref_count {
+        if ref_entries[i * REF_INTS] < ref_entries[(i - 1) * REF_INTS] {
+            return OUT_OF_RANGE
+        }
+    }
+    let count: u64 = 0
+    for i in 0..ref_count {
+        let row = ref_entries[i * REF_INTS]
+        if ref_entries[i * REF_INTS + REF_BRANCH] != 0 && (count == 0 || branch_rows[count - 1] != row) {
+            branch_rows[count] = row
+            count += 1
+        }
+    }
+    count.to_i64()
+}
+
 /// The index of the best ref of a row in entries that `order_heads` sorted, or `ref_count`.
 priv fn first_ref(row: u32, ref_entries: [u32], ref_count: u64) -> u64 {
     let low: u64 = 0

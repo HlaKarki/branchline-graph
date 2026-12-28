@@ -1,0 +1,115 @@
+// Copyright 2000-2023 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Copyright 2000-2024 JetBrains s.r.o. and contributors. Use of this source code is governed by the Apache 2.0 license.
+// Ported from JetBrains intellij-community, platform/vcs-log/graph/src/com/intellij/vcs/log/graph/impl/facade/{ReachableNodes,PermanentGraphImpl}.kt at e1b5653ac017b94f518479abd5c943349709fc6b. Translated to Blood and changed.
+namespace core
+
+priv const SEEN_CONTAINS: u8 = 1
+priv const SEEN_BRANCH: u8 = 2
+
+/// Writes the commits of `branch_rows` that contain `commit`, itself included, each once and ascending.
+/// `seen` takes `n` elements and `out` as many as `branch_rows`, which may repeat and come in any order.
+pub fn containing_heads(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    branch_rows: [u32],
+    commit: u64,
+    mut seen: [u8],
+    mut out: [u32]
+) -> i64 {
+    let code = check_edges(n, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    if commit >= n {
+        return OUT_OF_RANGE
+    }
+    if seen.len() < n || out.len() < branch_rows.len() {
+        return TOO_SMALL
+    }
+    // A child is always above its parent, so no commit below `commit` can contain it.
+    for row in 0..=commit {
+        seen[row] = 0
+    }
+    for i in 0..branch_rows.len() {
+        let row = branch_rows[i].to_u64()
+        if row <= commit {
+            seen[row] = SEEN_BRANCH
+        }
+    }
+    seen[commit] |= SEEN_CONTAINS
+    let row = commit + 1
+    while row > 0 {
+        row -= 1
+        if seen[row] & SEEN_CONTAINS == 0 {
+            continue
+        }
+        for i in edge_start[row].to_u64()..edge_start[row + 1].to_u64() {
+            if is_child(row, edge_node[i], edge_kind[i]) {
+                seen[edge_node[i].to_u64()] |= SEEN_CONTAINS
+            }
+        }
+    }
+    let count: u64 = 0
+    for row in 0..=commit {
+        if seen[row] == SEEN_CONTAINS | SEEN_BRANCH {
+            out[count] = row.to_u32()
+            count += 1
+        }
+    }
+    count.to_i64()
+}
+
+/// Writes the children of `commit`, ascending, and returns how many. Checks only the run of `commit`.
+/// `need[0]` gets the length of `out` that fits. It is 0 when -3 means a short edge array.
+pub fn children(
+    n: u64,
+    edge_start: [u32],
+    edge_node: [i32],
+    edge_kind: [u8],
+    commit: u64,
+    mut out: [u32],
+    mut need: [u64]
+) -> i64 {
+    if need.len() < 1 {
+        return TOO_SMALL
+    }
+    need[0] = 0
+    if edge_start.len() <= n {
+        return TOO_SMALL
+    }
+    if commit >= n {
+        return OUT_OF_RANGE
+    }
+    let code = check_run(n, commit, edge_start, edge_node, edge_kind)
+    if code < 0 {
+        return code
+    }
+    let first = edge_start[commit].to_u64()
+    let end = edge_start[commit + 1].to_u64()
+    let count: u64 = 0
+    for i in first..end {
+        if is_child(commit, edge_node[i], edge_kind[i]) {
+            count += 1
+        }
+    }
+    need[0] = count
+    if out.len() < count {
+        return TOO_SMALL
+    }
+    let at: u64 = 0
+    for i in first..end {
+        if is_child(commit, edge_node[i], edge_kind[i]) {
+            out[at] = edge_node[i].to_u32()
+            at += 1
+        }
+    }
+    // A run can list the row above before the other children, so it is not in order as it stands.
+    std.slice.sort_unstable_by(mut out[..count], { a, b => a.cmp(b) })
+    count.to_i64()
+}
+
+priv fn is_child(row: u64, node: i32, kind: u8) -> bool {
+    joins_rows(kind) && node.to_u64() < row
+}
