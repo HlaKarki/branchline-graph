@@ -176,6 +176,16 @@ describe('a filtered view', () => {
   })
 })
 
+test('firstParent hides a merged branch with no ref, and follows first parents below a commit that a branch names', () => {
+  // Commit a merges b and c. Commit d is on the first parent line of c, and no ref names c.
+  const log = widen('a 4 b c\nb 3 e\nc 2 d\nd 1 e\ne 0\n')
+  expect(commitsOf(load(log, widen('a refs/heads/main\n')).view({ firstParent: true }))).toEqual([0, 1, 4])
+  const named = load(log, widen('a refs/heads/main\nc refs/heads/side\n'))
+  const rows = rowsOf(named.view({ firstParent: true }))
+  expect(rows.map(({ commit }) => commit)).toEqual([0, 1, 2, 3, 4])
+  expect(edgesOf(rows)).toEqual([solid(0, 1), solid(1, 4), solid(2, 3), solid(3, 4)])
+})
+
 test('a view with no filter names no rows and allocates only what it did before filters', () => {
   const graph = load()
   const allocs = spyOn(Engine.prototype, 'alloc')

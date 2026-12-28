@@ -370,6 +370,7 @@ test(`${INPUTS} seeded filters each end in the view of their commits or in OutOf
         throw new Error(`Seed ${seed}, round ${round}: ${(cause as Error).message}`, { cause })
       }
     }
+    graph.free()
   }
   for (const count of Object.values(counts)) expect(count).toBeGreaterThan(INPUTS / 10)
 }, LIMIT_MS)

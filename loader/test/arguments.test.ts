@@ -125,6 +125,25 @@ describe('a value of the wrong type throws OutOfRange with what the call takes, 
   })
 })
 
+test('Graph.begin and view refuse an array and a view of bytes as options', () => {
+  const graph = load()
+  const options: [value: unknown, type: string][] = [
+    [null, 'null'],
+    [[0], 'a value of type Array'],
+    [[], 'a value of type Array'],
+    [bytesOf(LOG), 'a value of type Uint8Array'],
+    [new Int32Array(1), 'a value of type Int32Array'],
+    [new DataView(new ArrayBuffer(4)), 'a value of type DataView'],
+  ]
+  const calls = [(value: never) => Graph.begin(0, value), (value: never) => graph.view(value)]
+  for (const [value, type] of options) {
+    for (const call of calls) {
+      const { code, message } = errorOf(() => call(value as never))
+      expect({ code, message }).toEqual({ code: 'OutOfRange', message: `The options must be an object, not ${type}.` })
+    }
+  }
+})
+
 test('view refuses a head that is not a commit number of the graph, and the graph still works', () => {
   const graph = load()
   const heads: [value: unknown, text: string][] = [

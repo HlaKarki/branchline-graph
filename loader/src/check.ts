@@ -25,6 +25,12 @@ export function isCount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
 }
 
+export function assertOptions(value: unknown): void {
+  // An array or a view of bytes has none of the option names, so it would pass as no options at all.
+  if (typeof value === 'object' && value !== null && !Array.isArray(value) && !ArrayBuffer.isView(value)) return
+  throw outOfRange('The options must be an object', value)
+}
+
 export function assertNumber(value: number, name: string): void {
   if (typeof value !== 'number') throw outOfRange(`${name} must be a number`, value)
 }

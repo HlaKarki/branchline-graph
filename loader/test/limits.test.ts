@@ -272,6 +272,7 @@ describe('a view takes less than 8 times as long for 4 times as many', () => {
         }
         expect(quickest[1]! / quickest[0]!).toBeLessThan(8)
       }
+      for (const { graph } of sides) graph.free()
     }, LIMIT_MS)
   }
 })

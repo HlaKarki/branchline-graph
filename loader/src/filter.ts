@@ -1,5 +1,5 @@
 import { ArrayGroup, type WasmArray } from './array.js'
-import { isCount, isTypedArray, outOfRange } from './check.js'
+import { assertOptions, isCount, isTypedArray, outOfRange } from './check.js'
 import { BAD_INPUT, MARK_MATCHED, MARK_REACHED, ST_LINES } from './core.js'
 import type { ArrayPart, Engine } from './engine.js'
 import { EngineError } from './errors.js'
@@ -23,7 +23,7 @@ export interface Filter {
 
 /** The checked options, or undefined for options that show the whole graph. */
 export function filterOf(options: ViewOptions, commitCount: number): Filter | undefined {
-  if (typeof options !== 'object' || options === null) throw outOfRange('The options must be an object', options)
+  assertOptions(options)
   const { heads, matching, firstParent = false } = options
   const checked = heads === undefined ? undefined : headsOf(heads, commitCount)
   if (matching !== undefined && !isTypedArray(matching, 'Uint8Array')) {

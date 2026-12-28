@@ -1,5 +1,5 @@
 import { ArrayGroup, WasmArray } from './array.js'
-import { assertNumber, isCount, isTypedArray, isWasmSource, outOfRange, type WasmSource } from './check.js'
+import { assertNumber, assertOptions, isCount, isTypedArray, isWasmSource, outOfRange, type WasmSource } from './check.js'
 import {
   BAD_INPUT,
   MAX_HASH_BYTES,
@@ -91,9 +91,7 @@ export class Graph {
     if (!isCount(root)) {
       throw outOfRange('The repository number must be 0 or a positive integer', root)
     }
-    if (typeof options !== 'object' || options === null) {
-      throw outOfRange('The options must be an object', options)
-    }
+    assertOptions(options)
     const { wasm, maxBytes = DEFAULT_MAX_BYTES, hashSeed = randomSeed(), pieceBytes = PIECE_BYTES } = options
     if (wasm !== undefined && !isWasmSource(wasm)) {
       throw outOfRange('The wasm option takes the bytes of graph.wasm or its compiled module', wasm)
