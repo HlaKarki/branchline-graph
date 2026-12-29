@@ -24,7 +24,7 @@ const LOG_FORMAT = "--date-order --no-show-signature --format='%H %ct %P'"
 const REFS_LINE =
   "git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)'"
 
-const HELP = `Usage: git log --all ${LOG_FORMAT} | branchline-graph draw
+const HELP = `Usage: git log --all ${LOG_FORMAT} | kvisto-graph draw
 
 Draws the commit graph of a repository as text.
 
@@ -45,7 +45,7 @@ You can write the matching file with a search, such as:
   git log --all --no-show-signature --format=%H --author='Jane Doe' > found.txt
 `
 
-const NO_INPUT = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw`
+const NO_INPUT = `No input. Run: git log ${LOG_FORMAT} | kvisto-graph draw`
 const DRAW_FLAGS =
   'draw accepts --refs <file>, --max-count <n>, --color auto|always|never, --branch <name>, --matching <file>, --first-parent.'
 
@@ -72,8 +72,8 @@ async function main(args: readonly string[]): Promise<void> {
   if (args.includes('--help') || args.includes('-h')) return write(HELP)
   if (args.includes('--version')) return write(`${packageVersion()}\n`)
   const [command, ...flags] = args
-  if (command === undefined) throw usageError('No command. Run: branchline-graph draw')
-  if (command !== 'draw') throw usageError(`Unknown command ${command}. Run: branchline-graph draw`)
+  if (command === undefined) throw usageError('No command. Run: kvisto-graph draw')
+  if (command !== 'draw') throw usageError(`Unknown command ${command}. Run: kvisto-graph draw`)
   await draw(parseFlags(flags))
 }
 

@@ -11,7 +11,7 @@ const PATH = process.env['PATH'] ?? ''
 let folder: string
 let cache: string
 beforeEach(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'branchline-graph-history-'))
+  folder = await mkdtemp(join(tmpdir(), 'kvisto-graph-history-'))
   cache = join(folder, 'cache')
   await mkdir(cache)
 })

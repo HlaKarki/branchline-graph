@@ -3,10 +3,10 @@
 The built package is on npm:
 
 ```sh
-npm install branchline-graph
+npm install @kvisto/graph
 ```
 
-Add `--global` to get the `branchline-graph` command. The rest of this page builds the package from this repository instead.
+Add `--global` to get the `kvisto-graph` command. The rest of this page builds the package from this repository instead.
 
 ## Get the tools
 
@@ -61,8 +61,8 @@ If Blood does not find your Clang or your `wasm-ld`, set `BLOOD_CC` and `BLOOD_W
 1. Clone this repository and go to its folder:
 
    ```sh
-   git clone https://github.com/HlaKarki/branchline-graph.git
-   cd branchline-graph
+   git clone https://github.com/HlaKarki/kvisto-graph.git
+   cd kvisto-graph
    ```
 
 2. Build the WebAssembly file:
@@ -79,16 +79,16 @@ If Blood does not find your Clang or your `wasm-ld`, set `BLOOD_CC` and `BLOOD_W
    npm pack
    ```
 
-4. Install the packed file. For the `branchline-graph` command, install it globally:
+4. Install the packed file. For the `kvisto-graph` command, install it globally:
 
    ```sh
-   npm install --global ./branchline-graph-0.2.0.tgz
+   npm install --global ./kvisto-graph-0.3.0.tgz
    ```
 
    To use it in your own program, run this in the folder of your project instead:
 
    ```sh
-   npm install <path to branchline-graph>/loader/branchline-graph-0.2.0.tgz
+   npm install <path to kvisto-graph>/loader/kvisto-graph-0.3.0.tgz
    ```
 
 The built package runs on Node `^20.16.0 || >=22.3.0` and has no dependencies.

@@ -2,7 +2,7 @@
 
 - `scripts/check.sh` builds everything and runs every test.
 - `cd loader && bun install && bun run build && node dist/cli.js draw` runs the command from your checkout. It needs `scripts/build-wasm.sh` once.
-- `scripts/build-cli.sh && build/branchline-graph draw` runs the native build. It has only the flags `--refs` and `--max-count`, and prints no colour.
+- `scripts/build-cli.sh && build/kvisto-graph draw` runs the native build. It has only the flags `--refs` and `--max-count`, and prints no colour.
 - `GIT_DIR=<clone of git/git>/.git node scripts/draw-picture.ts` draws the picture of the README again. It needs `scripts/check.sh` once.
 
 `AGENTS.md` has the rules for the code.

@@ -1,21 +1,24 @@
 {
-  "name": "branchline-graph",
-  "version": "0.2.0",
+  "name": "@kvisto/graph",
+  "version": "0.3.0",
   "description": "Draws the commit graph of a Git repository, like the Git log in JetBrains IDEs",
   "license": "Apache-2.0",
   "author": "Hla Htun",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HlaKarki/branchline-graph.git"
+    "url": "git+https://github.com/HlaKarki/kvisto-graph.git"
   },
-  "homepage": "https://github.com/HlaKarki/branchline-graph#readme",
-  "bugs": "https://github.com/HlaKarki/branchline-graph/issues",
+  "homepage": "https://github.com/HlaKarki/kvisto-graph#readme",
+  "bugs": "https://github.com/HlaKarki/kvisto-graph/issues",
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": "^20.16.0 || >=22.3.0"
   },
   "bin": {
-    "branchline-graph": "dist/cli.js"
+    "kvisto-graph": "dist/cli.js"
   },
   "exports": {
     ".": {

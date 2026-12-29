@@ -1,25 +1,25 @@
-# Branchline graph
+# Kvisto graph
 
-Branchline graph turns the output of `git log` into a commit graph like the one in JetBrains IDEs.
+Kvisto graph turns the output of `git log` into a commit graph like the one in JetBrains IDEs.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HlaKarki/branchline-graph/main/docs/graph-dark.svg">
-  <img src="https://raw.githubusercontent.com/HlaKarki/branchline-graph/main/docs/graph-light.svg" width="860" alt="14 commits of Git's own history. Coloured lanes split at each merge and join again at the shared parent, beside the tag, subject and short hash of each commit.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HlaKarki/kvisto-graph/main/docs/graph-dark.svg">
+  <img src="https://raw.githubusercontent.com/HlaKarki/kvisto-graph/main/docs/graph-light.svg" width="860" alt="14 commits of Git's own history. Coloured lanes split at each merge and join again at the shared parent, beside the tag, subject and short hash of each commit.">
 </picture>
 
 It works out the column and the colour of every dot and line. Draw them in your own program, or let the command print the graph in a terminal. The picture is the history of Git 2.31.7, drawn from the engine's rows by [scripts/draw-picture.ts](scripts/draw-picture.ts).
 
 It is written in [Blood](https://github.com/anomalyco/blood) and ships as one WebAssembly file with a TypeScript loader. It loads the 1,531,081 commits of the Linux kernel in about half a second.
 
-Version 0.2.0 loads a history once. It draws all of it, or only what a filter keeps: the commits of some branches, the results of a search, or the history that first parents lead through. It cannot collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
+Version 0.3.0 loads a history once. It draws all of it, or only what a filter keeps: the commits of some branches, the results of a search, or the history that first parents lead through. It cannot collapse branches, respond to hover or clicks, or add new commits to a loaded graph.
 
 ## Install
 
 ```sh
-npm install branchline-graph
+npm install @kvisto/graph
 ```
 
-Add `--global` to get the `branchline-graph` command. The package has no dependencies and runs on Node `^20.16.0 || >=22.3.0`. To build it from this repository instead, see [docs/install.md](docs/install.md).
+Add `--global` to get the `kvisto-graph` command. The package has no dependencies and runs on Node `^20.16.0 || >=22.3.0`. To build it from this repository instead, see [docs/install.md](docs/install.md). Up to version 0.2.0 the package and the command were called `branchline-graph`.
 
 ## Print a graph
 
@@ -27,7 +27,7 @@ Run these in a Git repository:
 
 ```sh
 git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)' > refs.txt
-git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --refs refs.txt
+git log --all --date-order --no-show-signature --format='%H %ct %P' | kvisto-graph draw --refs refs.txt
 ```
 
 The newest 7 commits of Git 2.48.0 print like this, in colour if your terminal has it:
@@ -51,7 +51,7 @@ The first command saves your branches and tags. They give the lanes the order an
 
 ```js
 import { spawn } from 'node:child_process'
-import { Graph, unpackRows } from 'branchline-graph'
+import { Graph, unpackRows } from '@kvisto/graph'
 
 const git = spawn('git', ['log', '--date-order', '--no-show-signature', '--format=%H %ct %P'])
 const loader = Graph.begin()

@@ -4,7 +4,7 @@ This program prints the first 4 rows of the history of Git 2.48.0. Save it as `g
 
 ```js
 import { spawn } from 'node:child_process'
-import { colorOf, Graph, unpackRows } from 'branchline-graph'
+import { colorOf, Graph, unpackRows } from '@kvisto/graph'
 
 const git = spawn('git', ['log', '--date-order', '--no-show-signature', '--format=%H %ct %P', 'v2.48.0'])
 const loader = Graph.begin()
@@ -94,7 +94,7 @@ Each graph is its own WebAssembly instance. Free it when you are done with it.
 
 | Option of `Graph.begin` | Meaning |
 | --- | --- |
-| `wasm` | The bytes of `graph.wasm` or its compiled `WebAssembly.Module`. Node reads the packaged file if you leave it out. In a browser you must pass it, and the package exports the file as `branchline-graph/graph.wasm` |
+| `wasm` | The bytes of `graph.wasm` or its compiled `WebAssembly.Module`. Node reads the packaged file if you leave it out. In a browser you must pass it, and the package exports the file as `@kvisto/graph/graph.wasm` |
 | `maxBytes` | The most memory the graph can take, 2 GiB by default |
 | `hashSeed` | A `bigint` that places hashes in a hash table. Leave it out |
 
@@ -146,7 +146,7 @@ This program draws the commits of one author. `GIT_DIR` tells Git where your clo
 ```js
 import { spawn } from 'node:child_process'
 import { buffer } from 'node:stream/consumers'
-import { Graph, unpackRows } from 'branchline-graph'
+import { Graph, unpackRows } from '@kvisto/graph'
 
 const gitLog = (...flags) => spawn('git', ['log', '--no-show-signature', ...flags, 'v2.48.0']).stdout
 
@@ -202,7 +202,7 @@ This program asks about one commit of Git:
 
 ```js
 import { execFileSync, spawn } from 'node:child_process'
-import { Graph } from 'branchline-graph'
+import { Graph } from '@kvisto/graph'
 
 const commitOf = (tag) => execFileSync('git', ['rev-parse', `${tag}^{commit}`], { encoding: 'utf8' }).trim()
 

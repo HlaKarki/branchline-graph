@@ -26,8 +26,8 @@ const TEXTS = ['LICENSE', 'NOTICE', 'README.md']
 
 /** A program that uses every export of the package. */
 const CONSUMER = `
-import { CommitSet, EngineError, Graph, GraphLoader, View, colorOf, unpackRows } from 'branchline-graph'
-import type { BeginOptions, Dot, ErrorCode, Line, Row, RowRange, ViewOptions } from 'branchline-graph'
+import { CommitSet, EngineError, Graph, GraphLoader, View, colorOf, unpackRows } from '@kvisto/graph'
+import type { BeginOptions, Dot, ErrorCode, Line, Row, RowRange, ViewOptions } from '@kvisto/graph'
 
 declare const bytes: Uint8Array
 const options: BeginOptions = { wasm: bytes, maxBytes: 5, hashSeed: 5n }
@@ -71,7 +71,7 @@ describe('npm pack', () => {
 
   // Packing deletes and rebuilds dist, which other tests and programs read, so it runs in a copy.
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'branchline-graph-package-'))
+    root = mkdtempSync(join(tmpdir(), 'kvisto-graph-package-'))
     copy = join(root, 'loader')
     for (const name of TEXTS) copyFileSync(join(loaderFolder, '..', name), join(root, name))
     const left = ['node_modules', 'dist'].map((name) => join(loaderFolder, name))
@@ -104,7 +104,7 @@ describe('npm pack', () => {
     expect(manifest.files.filter((path) => relative(copy, join(copy, path)).startsWith('..'))).toEqual([])
 
     const { types, default: entry } = manifest.exports['.']
-    for (const path of [types, entry, manifest.exports['./graph.wasm'], manifest.bin['branchline-graph']]) {
+    for (const path of [types, entry, manifest.exports['./graph.wasm'], manifest.bin['kvisto-graph']]) {
       expect(files).toContain(path.replace(/^\.\//, ''))
     }
   }, 2 * TIME_LIMIT)
@@ -142,8 +142,8 @@ describe('npm pack', () => {
     const build = Bun.spawnSync(['bun', 'run', 'build'], { cwd: copy, ...LIMIT })
     expect(build.exitCode).toBe(0)
     const project = join(root, 'project')
-    mkdirSync(join(project, 'node_modules'), { recursive: true })
-    symlinkSync(copy, join(project, 'node_modules/branchline-graph'))
+    mkdirSync(join(project, 'node_modules/@kvisto'), { recursive: true })
+    symlinkSync(copy, join(project, 'node_modules/@kvisto/graph'))
     symlinkSync(join(loaderFolder, 'node_modules/@types'), join(project, 'node_modules/@types'))
     writeFileSync(join(project, 'package.json'), '{ "type": "module" }')
     writeFileSync(join(project, 'use.ts'), CONSUMER)
@@ -226,7 +226,7 @@ test.each(['node', process.execPath])('begin takes the wasm file as each kind of
       console.log(name, result)
     }
   `
-  const file = join(mkdtempSync(join(tmpdir(), 'branchline-graph-')), 'load.mjs')
+  const file = join(mkdtempSync(join(tmpdir(), 'kvisto-graph-')), 'load.mjs')
   writeFileSync(file, script)
   try {
     const run = Bun.spawnSync([runtime, file], LIMIT)

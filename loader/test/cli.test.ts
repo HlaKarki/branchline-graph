@@ -14,7 +14,7 @@ setDefaultTimeout(2 * TIME_LIMIT)
 const golden = (name: string): string => fileURLToPath(new URL(`golden/${name}`, import.meta.url))
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url))
 const node = ['node', cli]
-const native = [fileURLToPath(new URL('../../build/branchline-graph', import.meta.url))]
+const native = [fileURLToPath(new URL('../../build/kvisto-graph', import.meta.url))]
 
 // The colour variables change what the command prints, and GIT_DIR would send the tag test to another repository.
 const env = Object.fromEntries(
@@ -56,7 +56,7 @@ async function runInTerminal(line: string, args: string[], extra: Record<string,
 async function withRepository(use: (inFolder: (line: string, stdin?: string) => Promise<string>) => Promise<void>): Promise<void> {
   const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't' }
   const config = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' }
-  const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+  const folder = await mkdtemp(join(tmpdir(), 'kvisto-graph-'))
   const inFolder = async (line: string, stdin?: string): Promise<string> => {
     const input = stdin === undefined ? 'ignore' : new Blob([stdin])
     const { code, out, err } = await run(['sh', '-c', line], input, { ...who, ...config, GIT_DIR: join(folder, '.git') })
@@ -86,7 +86,7 @@ const refsArgs = ({ name, refs }: { name: string; refs: boolean }): string[] => 
 
 test('the native command loads a whole input in less memory than 1.5 times its size', async () => {
   const { log } = makeHistory(2, 100_000)
-  const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+  const folder = await mkdtemp(join(tmpdir(), 'kvisto-graph-'))
   try {
     const records = join(folder, 'records')
     await Bun.write(records, log)
@@ -181,7 +181,7 @@ describe('--max-count', () => {
 })
 
 test('both commands take the value of a flag after a space or after an equals sign', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'branchline=graph-'))
+  const folder = await mkdtemp(join(tmpdir(), 'kvisto=graph-'))
   try {
     const refs = join(folder, 'refs')
     await Bun.write(refs, Bun.file(golden('small.refs')))
@@ -263,7 +263,7 @@ describe('refs', () => {
       ['refs/heads/a  \r', 'a'],
       ...kept.map((name) => [`refs/heads/${name}`, name] as const),
     ])
-    const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    const folder = await mkdtemp(join(tmpdir(), 'kvisto-graph-'))
     try {
       const refs = join(folder, 'refs')
       await Bun.write(refs, [...names.keys()].map((name) => `${hashOf(1)} ${name}\n`).join(''))
@@ -286,7 +286,7 @@ describe('the filters', () => {
 
   /** Draws with the files in the folder of the command, so a message names them as they were typed. */
   async function drawWith(files: Record<string, string>, args: string[], log: Blob = merge): Promise<Result> {
-    const folder = await mkdtemp(join(tmpdir(), 'branchline-graph-'))
+    const folder = await mkdtemp(join(tmpdir(), 'kvisto-graph-'))
     try {
       for (const [name, text] of Object.entries(files)) await Bun.write(join(folder, name), text)
       return await run([...node, 'draw', ...args], log, {}, folder)
@@ -467,7 +467,7 @@ describe('--color', () => {
 })
 
 describe('a mistake prints one line and no stack trace', () => {
-  const noInput = `No input. Run: git log ${LOG_FORMAT} | branchline-graph draw\n`
+  const noInput = `No input. Run: git log ${LOG_FORMAT} | kvisto-graph draw\n`
   const notRecord = (line: number) =>
     `Line ${line} is not a commit record, repeats a commit, or lists a commit below its parent. ` +
     'Expected: <hash> <commit time> <parent hashes>, in the order of git log --date-order\n'
@@ -546,9 +546,9 @@ describe('a mistake prints one line and no stack trace', () => {
     })
 
     test(`for a wrong or missing command, from the ${name} command`, async () => {
-      const wrong = { code: 2, out: '', err: 'Unknown command paint. Run: branchline-graph draw\n' }
+      const wrong = { code: 2, out: '', err: 'Unknown command paint. Run: kvisto-graph draw\n' }
       expect(await run([...cmd, 'paint'], logOf('small'))).toEqual(wrong)
-      const missing = { code: 2, out: '', err: 'No command. Run: branchline-graph draw\n' }
+      const missing = { code: 2, out: '', err: 'No command. Run: kvisto-graph draw\n' }
       expect(await run([...cmd], logOf('small'))).toEqual(missing)
     })
 
@@ -577,7 +577,7 @@ describe('help', () => {
     for (const args of [['--help'], ['draw', '--help'], ['-h']]) {
       const { code, out, err } = await run([...node, ...args], 'ignore')
       expect({ code, err }).toEqual({ code: 0, err: '' })
-      expect(out).toContain(`git log --all ${LOG_FORMAT} | branchline-graph draw`)
+      expect(out).toContain(`git log --all ${LOG_FORMAT} | kvisto-graph draw`)
       expect(out).toContain('git for-each-ref --format=')
       const flags = ['--refs', '--branch', '--matching', '--first-parent', '--max-count', '--color', '--help', '--version']
       for (const flag of flags) expect(out).toContain(flag)
@@ -612,7 +612,7 @@ describe('help', () => {
 
   test('shows a git log line that draws signed commits and commits with a broken date', async () => {
     const { out } = await run([...node, '--help'], 'ignore')
-    const [, line] = /^Usage: (git log .*) \| branchline-graph draw$/m.exec(out)!
+    const [, line] = /^Usage: (git log .*) \| kvisto-graph draw$/m.exec(out)!
     await withRepository(async (inFolder) => {
       const tree = await inFolder('git mktree', '')
       const signature = 'gpgsig -----BEGIN PGP SIGNATURE-----\n \n bm90IGEgc2lnbmF0dXJl\n -----END PGP SIGNATURE-----\n'

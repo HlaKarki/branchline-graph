@@ -40,7 +40,7 @@ Without --repo or --commits it clones the commits of the Linux kernel once, abou
 const LOADS = 5
 const HASH_SEED = 1
 const root = join(import.meta.dirname, '..')
-const native = join(root, 'build', 'branchline-graph')
+const native = join(root, 'build', 'kvisto-graph')
 const worker = join(import.meta.dirname, 'worker.ts')
 
 interface Options {

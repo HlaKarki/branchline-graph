@@ -1,4 +1,4 @@
-# Branchline graph
+# Kvisto graph
 
 A commit graph engine. The core is written in Blood and ships as one WebAssembly file, `loader/graph.wasm`, with a TypeScript loader in `loader/`.
 

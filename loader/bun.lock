@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "branchline-graph",
+      "name": "@kvisto/graph",
       "devDependencies": {
         "@types/bun": "^1.5.0",
         "@types/node": "^26.6.12",

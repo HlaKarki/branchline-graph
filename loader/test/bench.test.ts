@@ -24,7 +24,7 @@ const STAGES = ['Parse', 'Build', 'Lane order', 'Whole load', 'First load']
 
 let folder: string
 beforeAll(async () => {
-  folder = await mkdtemp(join(tmpdir(), 'branchline-graph-bench-'))
+  folder = await mkdtemp(join(tmpdir(), 'kvisto-graph-bench-'))
 })
 afterAll(() => rm(folder, { recursive: true }))
 

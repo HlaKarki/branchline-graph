@@ -1,10 +1,10 @@
-# The `branchline-graph` command
+# The `kvisto-graph` command
 
 Run these in a Git repository:
 
 ```sh
 git for-each-ref --format='%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end) %(refname)' > refs.txt
-git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --refs refs.txt
+git log --all --date-order --no-show-signature --format='%H %ct %P' | kvisto-graph draw --refs refs.txt
 ```
 
 An annotated tag is an object of its own, so the first command writes the commit that the tag points at. The graph knows only commits, and ignores a ref to anything else.
@@ -13,7 +13,7 @@ An annotated tag is an object of its own, so the first command writes the commit
 
 If you made commits on a detached HEAD, the first command gives them no name and no colour. Add HEAD to the file with `echo "$(git rev-parse HEAD) HEAD" >> refs.txt`.
 
-You can load part of a history. The last commit then draws no line to a parent outside the input, so `git log -n 60 --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw` ends as if its last commit were a root.
+You can load part of a history. The last commit then draws no line to a parent outside the input, so `git log -n 60 --date-order --no-show-signature --format='%H %ct %P' | kvisto-graph draw` ends as if its last commit were a root.
 
 | Flag | What it does |
 | --- | --- |
@@ -36,7 +36,7 @@ To show the result of a search, write the matching file with Git and pass it to 
 
 ```sh
 git log --all --no-show-signature --format=%H --author='Jane Doe' > found.txt
-git log --all --date-order --no-show-signature --format='%H %ct %P' | branchline-graph draw --matching found.txt
+git log --all --date-order --no-show-signature --format='%H %ct %P' | kvisto-graph draw --matching found.txt
 ```
 
 A solid line leads from a commit to its parent. A dashed line leads from a commit to an older one that it comes from through hidden commits. Only `--matching` makes dashed lines, and not every such pair of commits gets one.
